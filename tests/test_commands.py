@@ -1,0 +1,245 @@
+"""Unit tests for TokenWise command classification, tokenization, and validation."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from tokenwise.commands import (
+    classify_command,
+    resolve_native_executable,
+    tokenize_simple_command,
+    validate_decoded_command,
+)
+
+
+def _make_fake_bin(tmp_path: Path, names: list[str]) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (bin_dir / name).write_bytes(b"MZ")
+    return bin_dir
+
+
+def test_tokenize_simple_and_quoted_paths() -> None:
+    assert tokenize_simple_command("pytest -v tests/test_a.py") == [
+        "pytest",
+        "-v",
+        "tests/test_a.py",
+    ]
+    assert tokenize_simple_command('pytest "tests/my dir/test_a.py"') == [
+        "pytest",
+        "tests/my dir/test_a.py",
+    ]
+    assert tokenize_simple_command("python -m pytest 'tests/dir 1/test_b.py'") == [
+        "python",
+        "-m",
+        "pytest",
+        "tests/dir 1/test_b.py",
+    ]
+    assert tokenize_simple_command("pytest tests/test_a.py::TestCls::test_ok") == [
+        "pytest",
+        "tests/test_a.py::TestCls::test_ok",
+    ]
+    assert tokenize_simple_command("& 'C:/Program Files/Python/python.exe' -m pytest") == [
+        "C:/Program Files/Python/python.exe", "-m", "pytest"
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad_cmd",
+    [
+        "",
+        "   ",
+        "pytest | Select-String err",
+        "pytest && echo hi",
+        "pytest; whoami",
+        "pytest > out.txt",
+        "pytest 2>&1",
+        "pytest $(whoami)",
+        "pytest $env:PATH",
+        "pytest `n",
+        "pytest tests/*.py",
+        "pytest tests/test_?.py",
+        "pytest tests/test_a.py::test_x[1]",
+        "pytest # comment",
+        "pytest\necho hi",
+        'pytest "unclosed',
+        "pytest 'unclosed",
+        'pytest "a"b',
+        'pytest "a\\"b"',
+        "FOO=1 pytest",
+        "pytest @args",
+        "pytest %PATH%",
+        '"C:/Python/python.exe" -m pytest',
+        "pytest “tests/a.py”",
+    ],
+)
+def test_tokenize_rejects_shell_syntax_and_uncertain_quoting(bad_cmd: str) -> None:
+    assert tokenize_simple_command(bad_cmd) is None
+
+
+def test_resolve_native_executable_prefers_first_path_match_and_rejects_shims(
+    tmp_path: Path,
+) -> None:
+    shim_dir = _make_fake_bin(tmp_path / "shim", ["pytest.cmd"])
+    exe_dir = _make_fake_bin(tmp_path / "exe", ["pytest.exe", "git.exe"])
+
+    # Shim appears before exe on PATH -> must NOT bypass shim to run later .exe
+    env_shim_first = {
+        "PATH": f"{shim_dir}{os.pathsep}{exe_dir}",
+        "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+    }
+    assert (
+        resolve_native_executable(
+            "pytest", allowed_names=frozenset({"pytest", "pytest.exe"}), env=env_shim_first
+        )
+        is None
+    )
+
+    # .ps1 shim in same dir also causes passthrough
+    (exe_dir / "git.ps1").write_text("Write-Output shim", encoding="utf-8")
+    env_exe_only = {"PATH": str(exe_dir), "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
+    assert (
+        resolve_native_executable(
+            "git", allowed_names=frozenset({"git", "git.exe"}), env=env_exe_only
+        )
+        is None
+    )
+
+    # Pure .exe on PATH resolves cleanly
+    resolved = resolve_native_executable(
+        "pytest", allowed_names=frozenset({"pytest", "pytest.exe"}), env=env_exe_only
+    )
+    assert resolved == str((exe_dir / "pytest.exe").resolve())
+
+
+def test_resolve_native_executable_never_searches_cwd_for_bare_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd_dir = tmp_path / "cwd"
+    cwd_dir.mkdir()
+    (cwd_dir / "git.exe").write_bytes(b"MZ")
+    monkeypatch.chdir(cwd_dir)
+
+    empty_env = {"PATH": str(tmp_path / "empty_path"), "PATHEXT": ".EXE"}
+    assert (
+        resolve_native_executable(
+            "git", allowed_names=frozenset({"git", "git.exe"}), cwd=cwd_dir, env=empty_env
+        )
+        is None
+    )
+
+
+def test_classify_pytest_git_and_configured_logs(tmp_path: Path) -> None:
+    project = tmp_path / "proj with space"
+    project.mkdir()
+    scripts_dir = project / "scripts"
+    scripts_dir.mkdir()
+    log_script = scripts_dir / "demo_logs.py"
+    log_script.write_text("print('INFO ok')\n", encoding="utf-8")
+
+    bin_dir = _make_fake_bin(tmp_path, ["python.exe", "pytest.exe", "git.exe"])
+    env = {"PATH": str(bin_dir), "PATHEXT": ".EXE"}
+
+    m_pytest = classify_command("pytest -v tests/test_a.py", project_root=project, env=env)
+    assert m_pytest is not None
+    assert m_pytest.category == "pytest"
+    assert m_pytest.argv[1:] == ("-v", "tests/test_a.py")
+
+    m_m_pytest = classify_command(
+        'python -m pytest -q "tests/dir space/test_x.py"', project_root=project, env=env
+    )
+    assert m_m_pytest is not None
+    assert m_m_pytest.category == "pytest"
+    assert m_m_pytest.argv[1:] == ("-m", "pytest", "-q", "tests/dir space/test_x.py")
+
+    m_git = classify_command("git status", project_root=project, env=env)
+    assert m_git is not None
+    assert m_git.category == "git"
+    assert m_git.argv[1:] == ("status",)
+
+    m_git_short = classify_command("git status --short", project_root=project, env=env)
+    assert m_git_short is not None
+    assert m_git_short.category == "git"
+    assert m_git_short.argv[1:] == ("status", "--short")
+
+    # Unconfigured log script is rejected
+    assert (
+        classify_command("python scripts/demo_logs.py", project_root=project, env=env)
+        is None
+    )
+
+    # Configured log script is accepted (both from project root and nested cwd)
+    m_logs = classify_command(
+        "python scripts/demo_logs.py",
+        project_root=project,
+        log_scripts=["scripts/demo_logs.py"],
+        env=env,
+    )
+    assert m_logs is not None
+    assert m_logs.category == "logs"
+    assert m_logs.argv[1:] == ("scripts/demo_logs.py",)
+
+    m_logs_nested = classify_command(
+        "python demo_logs.py",
+        project_root=project,
+        cwd=scripts_dir,
+        log_scripts=["scripts/demo_logs.py"],
+        env=env,
+    )
+    assert m_logs_nested is not None
+    assert m_logs_nested.category == "logs"
+
+    # Reject unsupported commands & flags
+    for unsupported in [
+        "pytest -k foo",
+        "pytest --maxfail=1",
+        "git diff",
+        "git status --porcelain",
+        "git add .",
+        "python -c \"print(1)\"",
+        "python scripts/demo_logs.py --extra",
+        "echo hello",
+    ]:
+        assert (
+            classify_command(
+                unsupported,
+                project_root=project,
+                log_scripts=["scripts/demo_logs.py"],
+                env=env,
+            )
+            is None
+        )
+
+
+def test_validate_decoded_command_rechecks_allowlist(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    script = project / "demo.py"
+    script.write_text("print('hi')\n", encoding="utf-8")
+
+    py_exe = str(Path(sys.executable).resolve())
+    assert validate_decoded_command(
+        "pytest", [py_exe, "-m", "pytest", "-v"], project_root=project
+    )
+    assert validate_decoded_command(
+        "logs", [py_exe, "demo.py"], project_root=project, log_scripts=["demo.py"]
+    )
+
+    # Tampered argv must fail validation
+    assert not validate_decoded_command(
+        "pytest", [py_exe, "-c", "import os"], project_root=project
+    )
+    assert not validate_decoded_command(
+        "pytest", [py_exe, "-m", "pytest", "-k", "secret"], project_root=project
+    )
+    assert not validate_decoded_command(
+        "logs", [py_exe, "other.py"], project_root=project, log_scripts=["demo.py"]
+    )
+    assert not validate_decoded_command(
+        "git", ["git", "status"], project_root=project  # non-absolute exe
+    )

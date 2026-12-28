@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# TokenWise local runtime data & generated hooks
+.tokenwise/
+.codex/hooks.json
+.streamlit/secrets.toml
+
+# Local benchmark artifacts / temporary files
+benchmark_results/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
