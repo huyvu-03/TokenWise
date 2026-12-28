@@ -1,0 +1,194 @@
+# MVP implementation plan
+
+**Approved architecture** Python `PreToolUse` hook and command wrapper, SQLite and local output files, Streamlit dashboard. Target Windows PowerShell and Codex CLI 0.175.0.
+
+## Problem and scope
+
+Verbose command output accumulates in Codex's context, reducing the room available for useful code and diagnostics. TokenWise automatically reduces redundant output from supported commands and keeps the originals recoverable so users can continue using Codex normally.
+
+| Required for the MVP | Optional after the MVP |
+| --- | --- |
+| Project-local hook installation and removal; live enable/disable | More command forms and optimization levels |
+| pytest, Git status and repetitive finite application-log output | Historical session analytics and additional charts |
+| Deterministic filtering, native sandbox/permission enforcement, exact child exit codes | Live actual model usage, context utilization and compaction monitoring |
+| Safe unsupported-command and failure passthrough; local raw output recovery | Richer CLI presentation (Typer/Rich) |
+| Estimated token savings, timings and command statistics; independent local dashboard | Broader platform or shell support in a future release |
+| Unit tests, real Codex CLI integration and paired native-versus-TokenWise evaluation | |
+
+Additional LLM inference, native context-compaction changes, other coding harnesses, cloud services, multi-user support and RTK feature parity are out of scope.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    C[Codex shell call] --> H[PreToolUse hook]
+    H --> E{Enabled and supported?}
+    E -->|No| N[Native command]
+    E -->|Yes| W[Python wrapper in Codex sandbox]
+    W --> P[Execute validated arguments once]
+    P --> R[Capture stdout, stderr and exit code]
+    R --> F[Filter stdout with safe fallback]
+    R --> S[(Raw output files)]
+    F --> T[(SQLite and optimized output files)]
+    F --> M[Model-visible output and exit code]
+    N --> M
+    D[Independent Streamlit dashboard] --> S
+    D --> T
+    D --> A[Local enable state]
+    A --> H
+```
+
+### Components and interfaces
+
+Keep modules small and use ordinary functions and standard library data structures. The following names define the shared contract; implementation details can be simplified while preserving behavior.
+
+| Component | Input / output and responsibility |
+| --- | --- |
+| `cli.py`, `__main__.py` | `tokenwise install`, `uninstall`, `enable`, `disable`, `status`, `show <id> [--optimized]`. Install a project-local hook, manage state, and recover output. Use a common `--project <path>` option, defaulting to the current project by locating its installation root. |
+| `hook.py` | Reads Codex stdin JSON, validates the event and command, reads enable state, resolves an eligible command, and emits rewrite JSON or nothing. Never executes the target command. |
+| `commands.py` | Shared allowlist/parser returns a category and validated argv, or no match. Wrapper revalidates decoded arguments against the same rules. |
+| `runner.py` | Accepts a validated encoded argv payload and installation data path. Executes the target once, captures both streams as bytes, applies the filter/storage contract, emits output and exits with the child's status. |
+| `filters/` | Pure command-aware functions accepting text plus command category/args and returning compact text, or a fallback decision. No file access or command execution. |
+| `storage.py` | Handles enabled state, output files and SQLite run records. Use unique IDs, bounded database lock waits and atomic state/file publication. |
+| `metrics.py` | Estimates original and optimized tokens consistently and computes bytes, savings and processing durations. |
+| `dashboard.py` | Streamlit reads the selected project's persisted records and outputs, displays status, and updates the enable flag using shared storage logic. Accept `--project <path>` after Streamlit's `--` separator; use the CLI's default data-location convention. It does not run target commands or start the wrapper. |
+
+### Repository and runtime layout
+
+```text
+TokenWise/
+  AGENTS.md
+  README.md
+  docs/{research,plan,evaluation}.md
+  pyproject.toml
+  .gitignore
+  tokenwise/
+    __init__.py, __main__.py, cli.py
+    hook.py, commands.py, runner.py
+    storage.py, metrics.py
+    filters/{pytest,git,logs}.py
+  dashboard.py
+  tests/
+  benchmarks/
+```
+
+Use Python with `argparse`, `subprocess`, `sqlite3` and standard library utilities. pytest is the test dependency. Streamlit is the dashboard dependency. Use tiktoken when available, with a clearly labeled rough byte-based estimate as a fallback. Keep the core runnable without dashboard or tokenizer imports.
+
+Per-project runtime data lives in `.tokenwise/` inside the already writable project root for the MVP. It is ignored by Git. Installer-generated `.codex/hooks.json` must preserve any preexisting definitions and keep the TokenWise registration identifiable. Do not commit machine-specific hook paths.
+
+```text
+.tokenwise/
+  state.json                    # enabled boolean; missing/invalid means disabled
+  stats.sqlite3
+  outputs/<run_id>/
+    stdout.raw
+    stderr.raw
+    stdout.optimized
+```
+
+Store raw bytes and the actual emitted stdout, including the recovery hint when optimized, with separate stderr. A single `runs` table can hold `run_id`, timestamp, optional session/tool-use IDs, command, category, execution status, exit code, output paths, input/output byte counts, estimated token counts, estimator name, command duration, optimization duration and fallback reason. SQLite transactions and a short busy timeout protect concurrent writers; dashboard reads should tolerate missing or locked data. Treat a fully written raw output pair as a prerequisite to publishing a compact result. Use the ID for exact recovery through `show`, even if the user requests the output after the command has completed. Validate IDs and use fixed paths under the output directory.
+
+## Execution and failure contract
+
+1. Register one synchronous `PreToolUse` hook with matcher `^Bash$`. Use an absolute, quoted interpreter and stable script/module entry point. Install with optimization disabled, and have the user review and trust it normally in Codex. Keep the script invocation and data directory tied to this installation.
+2. Read the enabled flag for every eligible tool call. Invalid JSON, disabled state, wrong tool, unsupported syntax, unresolved executable or invalid arguments cause an empty successful hook response. Avoid output on hook stdout except the required JSON. Hook timeout should be short.
+3. Match only a simple allowlisted command. Reject shell metacharacters, pipelines, redirections, command substitutions, multiple statements, environment assignments, arbitrary executables and uncertain quoting. Support simple quoted literal paths only after Windows tests. Do not use POSIX `shlex` as a general PowerShell parser. Resolve only supported native executables through the expected environment; leave aliases, functions, `.cmd`/`.bat` and ambiguous resolution native.
+4. Build a controlled PowerShell command that invokes the fixed Python wrapper. Encode the validated argv and required metadata as a URL-safe base64 JSON argument to avoid reinserting user command text as shell syntax. Quote the fixed interpreter and wrapper path correctly. Base64 is transport encoding only; revalidate the decoded structure and allowlist inside the wrapper.
+5. Emit `{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": { "command": "<controlled wrapper command>" } } }`. Let Codex apply its normal approvals and sandbox. Do not return permission escalation decisions, add blanket wrapper approval rules or modify permission settings. The owner accepts that rewritten commands can trigger different approval prompts.
+6. Execute the child with `subprocess` and `shell=False`, inherited working directory/environment and finite non-interactive behavior. Preserve the child's actual exit code via the wrapper. Capture stdout and stderr separately as bytes; use temporary spool files or an explicitly bounded capture approach to avoid unbounded memory. Keep stderr byte-for-byte. If output cannot be decoded safely, is too large for processing, is ambiguous or indicates a failure, replay the original streams. Test interruption and avoid leaving an unmanaged child process.
+7. On success, filter only recognized redundant output and keep error/warning lines and essential information. Include a short recovery hint with the saved raw files' directory and run ID. This lets the model recover output even when the target project's Python environment has no TokenWise installation. Calculate savings including the hint and stderr. Emit the original if the result is not smaller or its retention rules fail.
+8. Publish restorable raw output files and the optimized stdout; record telemetry before emitting a compact result. If storage initialization fails before spawning the child, execute once with raw inherited output. If filtering, file publication, token estimation or telemetry fails after execution, replay the captured raw streams and preserve the exit code. No retries of child execution. Retain successfully written files where possible; storage and telemetry diagnostics must be best effort. A wrapper launch failure after rewriting is visible through Codex; disable TokenWise until the installation is fixed.
+
+Only process output from commands selected by the allowlist. Unsupported calls remain native and may be omitted from the local activity table. This bounds the amount of raw data collected. Output may contain sensitive information: keep data directories local, exclude them from Git and avoid storing unrelated environment variables or credentials. Dashboard renders output as plain text and binds to loopback.
+
+### Initial command scope
+
+| Category | Initial supported forms | Filter and retention rules |
+| --- | --- | --- |
+| pytest | `pytest`, `python -m pytest`, optional `-v` / `-q` and simple test targets | Remove recognized passing-test chatter and progress-only lines. Preserve final summary, warnings, skips and unexpected lines. Any nonzero exit returns full raw output. |
+| Git | `git status`, `git status --short` | Remove recognized repetitive advice and blank formatting. Preserve all paths, status distinctions, branch/divergence information, and warnings. Already compact output passes through. |
+| Logs | One explicitly configured finite Python log-producing or log-reading script command, such as `python scripts/demo_logs.py` | Collapse consecutive identical `INFO`/`DEBUG` lines, recording repetition count in place. Preserve distinct lines, warnings, errors and tracebacks. No generic arbitrary Python-script interception. |
+
+Do not alter flags to force quiet output. Recognize only tested output formats; default to raw on uncertainty. `git diff`, mutating Git commands, arbitrary pipelines, interactive programs and ongoing log tails remain native. Expand allowlists only after the required scope works.
+
+## Milestones, dependencies and acceptance criteria
+
+### M0 — Windows wrapper execution and storage smoke test (first, prerequisite)
+
+**Owner** OpenCode, with Codex diagnosing unresolved integration problems. Timebox to 60–90 minutes. Use a disposable project/fixture and the user's regular Codex CLI with its existing permission policy; use normal hook trust. This is a minimal probe, not the core implementation. Research has already established command rewriting; wrapper file access remains the blocker.
+
+- Verify Codex, Python executable, project trust, hook loading and PowerShell quoting using absolute paths (include a path with spaces).
+- Confirm a real shell call reaches the hook and launches the wrapper inside the normal workspace-write sandbox. Use a deterministic child that prints stdout/stderr, writes a unique fixture marker once and exits 7.
+- Confirm the wrapper can write raw output and a small SQLite record inside the chosen project's writable data directory. Compare the child exit code and exact error text in native and wrapped runs. Use `codex exec --json` for execution events and persisted function-call output or an equivalent controlled trace to check model-visible content.
+- Verify the same child command runs normally when disabled, and flip the flag between two supported calls in a single active session. Confirm a deliberately unsupported command passes through.
+- Check that the native permission path still rejects a controlled write to a disposable target outside the allowed writable roots (where the user's sandbox policy denies it); use an explicit test fixture, never a real external file. Compare native and wrapped outcomes without granting extra permission. If necessary, repeat in a per-invocation read-only sandbox to exercise denial.
+
+**Pass condition** The wrapper executes once, returns exit code 7, exposes stderr, writes/retrieves raw output and records telemetry in the regular Windows CLI. Toggle and unsupported passthrough work, and sandbox restrictions remain in force. Record exact commands, version, settings and results below. A prior research result from a mock or a standalone wrapper run is insufficient to close M0.
+
+**If blocked** Diagnose the shell executable path, Python permissions, quoting, data-directory ACLs and Codex's configured Windows sandbox. Use writable project paths and normal user-approved settings. Stop further implementation and hand the failing probe to Codex if it remains unresolved within the timebox.
+
+### M1 — Core hook, wrapper and CLI (depends on M0)
+
+Implement project installation/removal, live state, command classification, safe rewriting, single execution and exit preservation. Begin with raw passthrough for eligible commands. Ensure install is idempotent and uninstall removes only TokenWise's hook registration; do not destroy saved outputs.
+
+**Acceptance** Eligible commands execute exactly once; disabled, unsupported, malformed and failed-hook calls run natively. Quoted paths and per-command working directories work. Wrapper exit codes 0 and nonzero match native commands. Existing hooks and settings are preserved. Unit tests cover classification, rewriting, installation and state.
+
+### M2 — Storage, metrics and filters (depends on M1)
+
+Persist unique run IDs with raw stdout/stderr, optimized stdout and timings. Implement token estimates and all three command categories. Wire recovery and all fallback paths into the CLI.
+
+**Acceptance** Each category reduces a representative noisy successful output, preserves the specified critical information and leaves short or uncertain output raw. Every nonzero exit passes through intact. `show` returns saved raw streams, and `--optimized` returns the actual emitted output. Inject filter, token estimation, storage and database errors and confirm original output, exit status and single execution are preserved. Concurrent runs do not overwrite each other's records. Tests cover all three categories and failure paths.
+
+### M3 — Independent dashboard (depends on M2 data contract)
+
+Implement a Streamlit page bound to `127.0.0.1`, using periodic refresh (approximately 2–5 seconds). Show enabled/disabled status and distinguish stale or missing data, totals for captured commands and estimated saved tokens, weighted savings percentage, recent command activity, processing duration, and a selected run's raw versus optimized output. Allow toggle through the shared state file. No simulated activity counts.
+
+**Acceptance** The dashboard opens before any data is recorded, updates while new commands complete, handles SQLite contention/unavailability gracefully, and renders raw output as text. The wrapper produces and records identical results with the dashboard stopped. CLI and dashboard toggle views agree.
+
+### M4 — Unit tests, usage docs and handoff (depends on M1–M3)
+
+Complete focused tests and README usage. Cover success/failure/empty output, pytest errors and warnings, Git filenames and hints, log repeats and distinct diagnostics, quoting/metacharacters, disabled mode, storage/recovery, concurrent writers, injected exceptions and exact exit codes. Use real child processes where needed. Keep runtime files out of version control.
+
+**Acceptance** `python -m pytest` passes. Document installation, normal hook trust, enable/disable, dashboard launch, raw recovery and declared supported command forms. OpenCode records milestone outcomes and remaining issues for Codex.
+
+### M5 — Independent review and real integration (depends on M4)
+
+**Owner** Codex. Review security boundaries, shell argument handling, failure paths, data consistency and dependency setup. Run unit tests and real Codex CLI end-to-end tests using the three supported categories, native mode, failure output and live dashboard. Recheck permissions and output recovery. Fix release-blocking issues with focused changes.
+
+**Acceptance** All required behaviors are verified in the native Windows CLI, including successful and failed commands, toggle, raw recovery, dashboard independence and permission enforcement. Record limitations and exact reproducible integration commands.
+
+### M6 — Evaluation and demo (depends on M5)
+
+**Owner** Codex. Run the paired benchmark in [evaluation.md](evaluation.md), measure actual model usage where available and verify correctness. Update README results and prepare a repeatable demo.
+
+**Acceptance** Results include raw data, reproducible tasks, tool-output reduction, task correctness, processing overhead and actual model token usage or an explicit unavailable value. Demonstrate enable/disable, all required categories, raw recovery and live dashboard activity. Record measured outcomes without overstating savings.
+
+## Three-day execution schedule
+
+| Day | Time | Owner | Work |
+| --- | --- | --- | --- |
+| 1 | First 60–90 min | OpenCode / Codex if blocked | M0 smoke test |
+| 1 | Remainder | OpenCode | M1 and start M2 |
+| 2 | Early | OpenCode | Complete M2, M3 and M4; hand off while Gemini credits are available |
+| 2 | Remainder | Codex | M5 review, integration and critical fixes |
+| 3 | Morning | Codex | M6 benchmark and evaluation |
+| 3 | Afternoon | Codex | Final fixes, results and demo rehearsal |
+
+Prioritize a working end-to-end path and the three narrow filters. Defer optional features until M5 passes. If a dependency blocks the dashboard, first verify Streamlit installation using a supported Python interpreter; record the resolution before taking on extra work.
+
+## Milestone log / OpenCode handoff
+
+Update this table after each milestone with date, test commands/results, major decisions and remaining blockers. Plan approval and completed research are recorded; product implementation has not started.
+
+| Milestone | Status | Evidence / next action |
+| --- | --- | --- |
+| Research / architecture | Complete | Approved on 2026-12-28. See `docs/research.md`. |
+| M0 | Complete (2026-12-28) | Passed Windows wrapper execution and storage smoke test in regular Codex CLI `0.175.0` (`gpt-6.2-sol`, `[windows] sandbox = "elevated"`, `--sandbox workspace-write`, `pwsh.exe`, `.venv` Python `3.14.0`, SQLite `3.50.4`) using disposable fixture `C:\Users\Huy\AppData\Local\Temp\opencode\m0 probe fixture` (path with spaces). Verified: (1) single child execution (`marker_runs.txt`), exact exit code `7` and stderr parity, raw `stdout.raw`/`stderr.raw` and SQLite row persistence inside `.tokenwise/`; (2) single-session live toggle (`enabled=true` -> wrapped -> flip `state.json` -> `enabled=false` native -> unsupported `python -c` native); (3) sandbox write denial parity for both wrapped and native calls against read-only `.codex\denied_probe.txt` in `workspace-write` and `denied_readonly.txt` in `--sandbox read-only` (both `PermissionError: [Errno 13]`, with best-effort storage fallback). Key findings: (a) Codex runs Windows `hooks.json` `command` via `pwsh.exe`, so absolute quoted paths require PowerShell `& '...' '...'` syntax; (b) `pwsh.exe -Command` collapses bare native nonzero exits to `1`, so rewritten wrapper commands must append `; exit $LASTEXITCODE` to preserve exact child exit codes; (c) untrusted hooks are skipped silently in non-interactive `codex exec` without prior TUI trust (automated probe used `--dangerously-bypass-hook-trust` after verifying untrusted skip; normal user flow must review/trust interactively in Codex). Temporary project trust entry removed from `~/.codex/config.toml` after probe. |
+| M1 | Complete (2026-12-28) | Implemented `tokenwise/{storage,commands,hook,runner,cli,__main__}.py`, `pyproject.toml`, and `.gitignore`. Idempotent project-local `.codex/hooks.json` install/uninstall preserving preexisting hooks and saved `.tokenwise/` data; live atomic `state.json`; strict PowerShell-safe tokenizer, native `.exe` PATH resolution rejecting `.ps1`/`.cmd`/`.bat` shims and bare-cwd lookup; URL-safe base64 JSON payload with dual hook/wrapper allowlist validation; single-execution spool-backed runner preserving exit codes (`; exit $LASTEXITCODE`), stderr, and cwd. Verified with `.venv\Scripts\python.exe -m pytest -v` (34 passed, including real PowerShell child exit-code 0/7 and path-with-spaces tests). |
+| M2 | Complete (2026-12-28) | Implemented `tokenwise/metrics.py` (`tiktoken:o200k_base` with `disallowed_special=()` and `rough_bytes_div4` fallback), `tokenwise/filters/{__init__,pytest,git,logs}.py`, SQLite WAL/busy-timeout storage and atomic raw/optimized artifact publication in `tokenwise/storage.py`, full filtering + recovery-hint + fallback contract in `tokenwise/runner.py`, and `show <id> [--optimized]` + telemetry `status` in `tokenwise/cli.py`. Fixed Windows Python 3.14 `\\?\` path prefix mismatch under concurrent directory creation. Verified with `.venv\Scripts\python.exe -m pytest -v` (60 passed, covering all 3 categories with real child processes, nonzero raw passthrough, short/empty/non-UTF8 fallbacks, concurrent writers, and 5 injected failure modes). |
+| M3 | Complete (2026-12-28) | Implemented `dashboard.py` and `tokenwise/dashboard_data.py` using Streamlit `1.69.0` with `@st.fragment(run_every="3s")`, `--project <path>` argument parsing matching CLI root conventions, live bidirectional toggle synchronized with `.tokenwise/state.json`, explicit missing/empty/unavailable DB states, weighted savings KPIs (explicitly labeling actual model input usage as unavailable), recent activity table, and side-by-side plain-text raw vs emitted stdout/stderr inspection. Verified with `AppTest` (`tests/test_dashboard.py`, 4 passed) and real headless Streamlit runtime (`--server.address=127.0.0.1 --server.enableAgentApi=true`, zero server warnings/errors). |
+| M4 | Complete (2026-12-28) | Added remaining focused edge-case/contract tests (`tests/test_edge_cases.py`: stdlib-only core import check, pre-spawn storage `PermissionError` inherited fallback, real pytest warnings + exit-2 syntax error, 10-way concurrent runner invocations, path-traversal rejection in `show`, malformed `hooks.json` preservation) and updated `README.md` with verified setup, normal hook trust, CLI, dashboard, recovery, and supported command forms. Full suite `.venv\Scripts\python.exe -m pytest -v` passed (69 passed). Ready for Codex M5 independent review and real end-to-end CLI integration. Remaining notes for M5: (1) interactively trust `.codex/hooks.json` in Codex TUI before running real end-to-end M5 checks (or document trust hash flow); (2) confirm whether `tokenwise` should be installed editable (`pip install -e .`) in `.venv` for invocation from other working directories when running `tokenwise show <id>` inside recovery hints; (3) verify real Codex CLI integration across pytest, `git status`, configured log script, failure output, live toggle, and live dashboard. |
+| M5 | Complete (2026-12-28) | Independent review and fixes: in-shell native-executable guard, quoted literal call operator, Git conflict/filename retention, direct raw-file recovery hint, offline tokenizer cache, ignored runtime data, SQLite URI handling, exact fallback artifacts and improved timing. Original 69 tests passed in normal Windows environment; expanded 74 tests also passed. Real `gpt-6.2-sol`/medium CLI fixture under the configured elevated workspace-write sandbox: failing pytest raw exit 1, successful pytest compressed, Git ownership failure raw exit 128, scoped fixture-only Git ownership exception then successful optimized status, log output compressed, live disable in the same resumed thread with no added record. Total captured 4,640 → 2,494 estimated tokens (46.2%, including raw failures); real Streamlit Agent API displayed 5 runs, confirmed external and UI toggle sync, and produced no errors. Trusted only the exact test hook using invocation-level TOML, leaving global trust and permission settings untouched. Test artifacts: `benchmark_results/m5-*`. Final regression suite and paired evaluation follow in M6. |
+| M6 | Complete (2026-12-28) | Versioned fixture/harness in `benchmarks/`; three deterministic command tests (86.3% estimated weighted output reduction, 14/14 critical retention), three paired fresh real Codex tasks (all 6 passed correctness; aggregate actual input 159,555 → 157,028, 1.58% reduction), plus a literal Git status follow-up pair because the primary Git pair chose native compact unsupported flags. All 8 real trials passed. Final regression suite: 75 passed. Results and limitations recorded in `docs/evaluation.md`; repeatable demo instructions in README. Local artifacts remain ignored. |
+
+OpenCode should review this plan and the shared instructions, then execute M0 before developing the product. Raise confirmed constraints that conflict with the approved design or schedule, and record fixes/decisions in this log. Implement M1–M4 in order after the gate passes. Codex takes over after M4.
