@@ -243,3 +243,82 @@ def test_validate_decoded_command_rechecks_allowlist(tmp_path: Path) -> None:
     assert not validate_decoded_command(
         "git", ["git", "status"], project_root=project  # non-absolute exe
     )
+
+
+def test_classify_and_validate_git_scoped_safe_directory_and_dir_flags(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "proj with space"
+    subdir = project / "nested"
+    other = tmp_path / "other_repo"
+    subdir.mkdir(parents=True)
+    other.mkdir()
+
+    bin_dir = _make_fake_bin(tmp_path, ["git.exe"])
+    git_exe = str((bin_dir / "git.exe").resolve())
+    env = {"PATH": str(bin_dir), "PATHEXT": ".EXE"}
+
+    proj_posix = project.as_posix()
+    subdir_posix = subdir.as_posix()
+    other_posix = other.as_posix()
+
+    accepted = [
+        (f'git -c "safe.directory={proj_posix}" status', ("-c", f"safe.directory={proj_posix}", "status")),
+        (f'git -C "{proj_posix}" status', ("-C", proj_posix, "status")),
+        (
+            f'git -C "{subdir_posix}" -c "safe.directory={proj_posix}" status --short',
+            ("-C", subdir_posix, "-c", f"safe.directory={proj_posix}", "status", "--short"),
+        ),
+        (
+            f'git -c "safe.directory={proj_posix}" -C "{subdir_posix}" status',
+            ("-c", f"safe.directory={proj_posix}", "-C", subdir_posix, "status"),
+        ),
+        ("git -c safe.directory=. status", ("-c", "safe.directory=.", "status")),
+        ("git -C nested status", ("-C", "nested", "status")),
+    ]
+
+    for cmd, expected_args in accepted:
+        match = classify_command(cmd, project_root=project, cwd=project, env=env)
+        assert match is not None, cmd
+        assert match.category == "git"
+        assert match.argv == (git_exe, *expected_args)
+        assert validate_decoded_command(
+            "git", match.argv, project_root=project, cwd=project
+        )
+
+    rejected = [
+        f'git -c "safe.directory={other_posix}" status',
+        f'git -C "{other_posix}" status',
+        "git -C .. status",
+        "git -c safe.directory=.. status",
+        "git -c safe.directory=* status",
+        "git -c safe.directory= status",
+        "git -c safe.directory status",
+        "git -c core.pager=cat status",
+        "git -c color.status=always status",
+        "git -c status.short=true status",
+        "git -c safe.directory=. -c safe.directory=. status",
+        "git -C . -C . status",
+        "git --git-dir .git status",
+        "git -c safe.directory=. diff",
+        "git status -c safe.directory=.",
+        "git -c",
+        "git -C",
+    ]
+
+    for cmd in rejected:
+        assert classify_command(cmd, project_root=project, cwd=project, env=env) is None, cmd
+
+    # Decoded payload validator also rejects tampered git flags
+    assert not validate_decoded_command(
+        "git", [git_exe, "-c", "core.fsmonitor=evil", "status"], project_root=project
+    )
+    assert not validate_decoded_command(
+        "git", [git_exe, "-c", f"safe.directory={other_posix}", "status"], project_root=project
+    )
+    assert not validate_decoded_command(
+        "git", [git_exe, "-C", other_posix, "status"], project_root=project
+    )
+    assert not validate_decoded_command(
+        "git", [git_exe, "-c", "safe.directory=*", "status"], project_root=project
+    )

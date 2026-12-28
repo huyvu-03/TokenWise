@@ -224,10 +224,73 @@ def _validate_pytest_args(args: Sequence[str]) -> bool:
     return True
 
 
-def _validate_git_args(args: Sequence[str]) -> bool:
-    if len(args) == 1 and args[0] == "status":
+def _resolve_within_project(
+    path_arg: str,
+    *,
+    project_root: Path,
+    cwd: Path,
+) -> Path | None:
+    if not path_arg or path_arg.strip() != path_arg or path_arg.startswith("-"):
+        return None
+    try:
+        candidate = Path(path_arg)
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        candidate_resolved = candidate.resolve()
+        proj_resolved = project_root.resolve()
+    except OSError:
+        return None
+
+    proj_str = str(proj_resolved)
+    cand_str = str(candidate_resolved)
+    if proj_str.startswith("\\\\?\\"):
+        proj_str = proj_str[4:]
+    if cand_str.startswith("\\\\?\\"):
+        cand_str = cand_str[4:]
+    try:
+        if os.path.commonpath([os.path.normcase(proj_str), os.path.normcase(cand_str)]) != os.path.normcase(proj_str):
+            return None
+    except ValueError:
+        return None
+    return candidate_resolved
+
+
+def _validate_git_args(
+    args: Sequence[str],
+    *,
+    project_root: Path,
+    cwd: Path,
+) -> bool:
+    idx = 0
+    seen_c = False
+    seen_big_c = False
+
+    while idx < len(args):
+        token = args[idx]
+        if token == "-c":
+            if seen_c or idx + 1 >= len(args):
+                return False
+            key, sep, value = args[idx + 1].partition("=")
+            if not sep or key.lower() != "safe.directory":
+                return False
+            if _resolve_within_project(value, project_root=project_root, cwd=cwd) is None:
+                return False
+            seen_c = True
+            idx += 2
+        elif token == "-C":
+            if seen_big_c or idx + 1 >= len(args):
+                return False
+            if _resolve_within_project(args[idx + 1], project_root=project_root, cwd=cwd) is None:
+                return False
+            seen_big_c = True
+            idx += 2
+        else:
+            break
+
+    remaining = args[idx:]
+    if len(remaining) == 1 and remaining[0] == "status":
         return True
-    if len(args) == 2 and args[0] == "status" and args[1] == "--short":
+    if len(remaining) == 2 and remaining[0] == "status" and remaining[1] == "--short":
         return True
     return False
 
@@ -239,33 +302,19 @@ def _matches_configured_log_script(
     cwd: Path,
     log_scripts: Sequence[str],
 ) -> bool:
-    if not log_scripts or not script_arg or script_arg.startswith("-"):
+    if not log_scripts:
         return False
 
-    try:
-        candidate = Path(script_arg)
-        if not candidate.is_absolute():
-            candidate = cwd / candidate
-        candidate_resolved = candidate.resolve()
-    except OSError:
+    candidate_resolved = _resolve_within_project(
+        script_arg, project_root=project_root, cwd=cwd
+    )
+    if candidate_resolved is None:
         return False
 
     if candidate_resolved.suffix.lower() != ".py":
         return False
 
     proj_resolved = project_root.resolve()
-    try:
-        proj_str = str(proj_resolved)
-        cand_str = str(candidate_resolved)
-        if proj_str.startswith("\\\\?\\"):
-            proj_str = proj_str[4:]
-        if cand_str.startswith("\\\\?\\"):
-            cand_str = cand_str[4:]
-        if os.path.commonpath([os.path.normcase(proj_str), os.path.normcase(cand_str)]) != os.path.normcase(proj_str):
-            return False
-    except ValueError:
-        return False
-
     candidate_key = os.path.normcase(str(candidate_resolved))
     for configured in log_scripts:
         if not configured or not configured.strip():
@@ -345,12 +394,12 @@ def classify_command(
             )
         return None
 
-    # 3. `git status` / `git status --short`
+    # 3. `git [-C <path>] [-c safe.directory=<path>] status [--short]`
     if head_name in _GIT_NAMES:
         exe = resolve_native_executable(
             head, allowed_names=_GIT_NAMES, cwd=effective_cwd, env=env
         )
-        if exe and _validate_git_args(rest):
+        if exe and _validate_git_args(rest, project_root=project_root, cwd=effective_cwd):
             return CommandMatch(
                 category="git",
                 argv=(exe, *rest),
@@ -394,7 +443,9 @@ def validate_decoded_command(
         return False
 
     if category == "git":
-        return exe_name in _GIT_NAMES and _validate_git_args(rest)
+        return exe_name in _GIT_NAMES and _validate_git_args(
+            rest, project_root=project_root, cwd=effective_cwd
+        )
 
     if category == "logs":
         return (

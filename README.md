@@ -120,7 +120,7 @@ TokenWise intentionally keeps its initial allowlist narrow and validates argumen
 | Category | Supported forms | Filtering behavior |
 | --- | --- | --- |
 | **pytest** | `pytest`, `python -m pytest`, optional `-v` / `-q`, simple test targets (including quoted paths) | Removes recognized passing-test chatter and pure-dot progress lines. Preserves final summary, warnings, skips, xfails, and unexpected lines. Any nonzero exit returns full raw output. |
-| **Git** | `git status`, `git status --short` | Removes recognized repetitive Git advice hints and blank formatting lines. Preserves all paths, status distinctions, branch/divergence lines, and warnings. Already-compact output (including `--short`) passes through raw. |
+| **Git** | `git status`, `git status --short`, with optional project-scoped `-C <path>` and/or `-c safe.directory=<path>` | Removes recognized repetitive Git advice hints and blank formatting lines. Preserves all paths, status distinctions, branch/divergence lines, and warnings. Already-compact output (including `--short`) passes through raw. |
 | **Logs** | Explicitly configured finite Python scripts (`python <configured_script.py>`) | Collapses consecutive identical `INFO`/`DEBUG` lines in place with `(repeated N times)`. Preserves distinct lines, `WARNING`, `ERROR`, `CRITICAL`, and tracebacks. |
 
 All other commands — including pipelines, redirections, command substitutions, shell metacharacters, environment assignments, `.ps1`/`.cmd`/`.bat` shims, `git diff`, mutating Git commands, unsupported pytest flags, and unconfigured Python scripts — remain completely native.
