@@ -200,3 +200,137 @@ These are compatibility checks. All five new records used `rough_bytes_div4` bec
 ### Persistent tokenizer follow-up
 
 After one-time installation preparation, separate MXC commands used `tiktoken:o200k_base` (tiktoken 0.14.0) from the project-local cache: passing pytest 1,868 → 159 estimated tokens, scoped Git status 106 → 72, and failed pytest 154 → 154 with exit code 7. The expanded deterministic benchmark (`evaluation-20261229-115714`) completed all 15 cases with the same estimator, 6,124 → 2,127 estimated tokens, including zero-savings cases. All required retention checks passed. The initial attempt hit the WindowsApps PowerShell alias; the successful retry excluded WindowsApps entries from the benchmark process PATH only. The benchmark now requires a prepared tokenizer, records its version and hash, and rejects mixed-estimator aggregates. These checks measure output estimates, with no new paid model trials. Full MXC regression suite: 102 passed, 2 skipped.
+
+## Final evaluation audit and proposed repository benchmark — 2026-12-29
+
+Status: owner approved the two tasks and four fresh model sessions. All four sessions were attempted once; two timed out and two completed. Measured results and reviewed outcomes follow the approved proposal below. Existing evaluations remain historical results and were audited from their saved artifacts.
+
+### Evidence audit
+
+| Evidence | Verified result |
+| --- | --- |
+| Original deterministic fixtures | 2,440 → 334 estimated tokens (86.3%); 14/14 retention checks |
+| Original paired synthetic tasks | 159,555 → 157,028 actual input tokens (1.58%); 5 native / 5 enabled shell commands; 3/3 correct each |
+| Literal Git follow-up | 33,137 → 33,106 actual input tokens (0.09%); one shell command in each condition |
+| Expanded paired synthetic tasks | 249,041 → 224,877 actual input tokens (9.70%); 10 native / 7 enabled shell commands; 5/5 correct each after the documented manual review (automated score 5/5 and 4/5) |
+| Latest expanded deterministic fixtures | 6,124 → 2,127 estimated tokens (65.3%); 49/49 designated retention checks across the 15 cases; one estimator |
+
+All saved trial usage objects match their terminal `turn.completed` JSONL usage. The captured-command estimates also match the published subtotals. The original and expanded paired trials used Codex 0.175.0. The persistent-cache manifest records Codex 0.180.0, Python 3.14.0, tiktoken 0.14.0 and `o200k_base`; the current CLI reports 0.180.0. The 2,126 emitted estimate in the earlier expanded benchmark belongs to its original run; the latest run has 2,127. Changes in emitted output and recovery hints can affect these totals. The latest documented full regression suite is 103 passed and 2 native-toolchain skips following dashboard refinements. Earlier suite counts describe their respective revisions. The MXC rough-byte measurements remain a separate compatibility result. Neither the persistent cache verification nor the dashboard changes establish new real-model savings.
+
+The current harness has the following limitations to address for the final phase.
+
+- `codex_trial` counts completed command-execution items only. File-change and other observable tool items are separate. The native condition's hook inventory is not checked against the actual user/project configuration; the exact-hook discovery uses an isolated home. Verify both actual inventories before starting and preserve unrelated hooks.
+- `capture_runs` uses `list_runs` with its default 100-record limit. Collect every trial-local SQLite row, reconcile captures with shell items and report unmatched or missing captures. Historical runs are small enough for the current limit. Preserve the distinction between covered commands and all shell commands.
+- The deterministic retention checks compare substrings in the wrapper's saved streams; they are useful evidence of selected diagnostic retention. The Git edge cases have empty retention maps and need explicit passthrough/exit checks. The deterministic runner records comparisons but does not fail on most behavioral mismatches. Cargo/Go cases are fixture processes, with no actual native toolchain execution. The final phase needs independent executable tests and file-scope checks.
+- The existing pytest checker checks an independent behavior, test-file status and reported summary/warning; it does not independently rerun the entire suite or enforce the complete permitted change scope. The Git status checker has a documented porcelain false negative and can match a state word without enforcing exact status association. The log/diff checkers largely test substring presence. Preserve their historical scores and use frozen, independent oracles for the new tasks.
+- Existing `--model` and `--expanded` runs always perform deterministic comparisons first, and the harness lacks a two-task repository-only mode. Add a dedicated final-phase entry point after approval. No existing benchmark needs rerunning for this purpose.
+- Record the full source revision and clean/dirty state, fixture commit/tree, CLI version, exact model/effort, effective sandbox and approval policy, hook inventory/trust, operating system, Python and locked dependency versions, prompt hash, tokenizer version and vocabulary hash. For new optimized runs, check the prepared cache before the model call and validate every capture afterward. Historical manifests omit some of this provenance.
+
+### Proposed tasks
+
+Use the actual TokenWise source tree at `325173bf7bb5915e21b8bc85b0f035d515fbcd5c` as a small real repository with an existing regression suite. This is a self-hosted maintenance benchmark; it evaluates work in an established project and has limited external-repository generalizability. Use independent disposable Git copies of the same revision for every run, a fixed external middleware installation and a separate frozen evaluator. Benchmark instructions in the disposable copies will be identical and permit the task changes. The primary checkout, its active hooks, runtime data and existing results remain separate from trial workspaces.
+
+| Task | Maintenance request | Frozen acceptance criteria |
+| --- | --- | --- |
+| R1 — Repair Git verdicts | Fix `benchmarks/fixtures.py`'s Git-status answer checker so a correct porcelain response like the previously reviewed expanded trial passes. Add targeted regression tests. | Correct prose and porcelain states `M `, ` M`, `??` pass with exact path/branch association; swapped, missing and contradictory states fail; altered repository state fails; existing tests pass. Changes limited to the checker and new targeted tests. |
+| R2 — Resilient dashboard output inspection | Improve saved-output inspection when any of the three artifacts is missing. Display available output streams independently and surface the unavailable stream(s) in the dialog. | Test each missing artifact individually, all present, all missing, empty files and invalid UTF-8; available stream contents remain visible, missing streams have explicit unavailable feedback, empty content is distinguishable, recovery instructions remain available, existing tests pass. Changes limited to dashboard loader, dialog rendering and targeted tests. |
+
+Proposed common prompt suffix: “Inspect the relevant source and tests, implement the requested change, add focused regression coverage, and run `python -m pytest -v` before reporting the result. Keep changes within the stated scope. Use your normal coding tools for other operations.” The full task request, allowed paths, baseline instructions and independently prepared acceptance tests will be frozen before the first model session. The verbose final regression command is a normal project validation step and gives both conditions an opportunity to exercise supported output filtering. Leave other command choices to the model, including compact Git forms and read/edit tools. Do not insert artificial noisy files or repeated commands.
+
+### Proposed four-session protocol
+
+- One native/enabled pair per task, sequentially: R1 native then enabled; R2 enabled then native. Four model sessions total, no extra warm-up or repetition. Set a 240-second wall timeout per session and retain failed/partial artifacts. Stop on an infrastructure failure to diagnose offline; request approval before any additional paid attempt.
+- Use the signed-in CLI with `--json --ephemeral`, `gpt-6.2-sol`, medium reasoning, the same effective Windows workspace-write permissions and approval policy `never` in both conditions (subject to verifying the managed environment). Use identical plugin/configuration settings. Do not change global config, approvals or sandbox settings. Verify actual hook inventories and normal exact-hook trust in the enabled condition, and absence of the TokenWise hook in native. Use fresh threads and the same existing dependencies. Keep the dashboard stopped.
+- Create equivalent Git starting states with the same commit/tree, source files, instructions, exclusions and environment. Only enabled trials receive the project-local TokenWise hook, enabled flag and prepared tokenizer cache. Use an external pinned copy of middleware code for the hook/runner so task edits cannot change the optimization implementation. Keep runtime artifacts ignored and check starting status before each run. Freeze independent oracles outside the copies and run them after timing/usage collection, with the model's access limited to the task workspace as configured by Codex. Judge all trials using the same tests and allowed-path checks; report any baseline-related skips explicitly.
+- Prepare the current tokenizer once using the existing verified local cache; use tiktoken 0.14.0 `o200k_base` and its recorded SHA-256 for the entire final phase. Count raw stdout and stderr separately, including preserved stderr and recovery hints in emitted estimates. If a capture has an inconsistent method or absent streams, retain the trial and mark that estimate unavailable. No credit for uncaptured output.
+
+### Final reporting fields
+
+| Metric | Collection |
+| --- | --- |
+| Actual model input | Terminal fresh-thread usage, native/enabled absolute and relative difference; cached input, cache-write input, reasoning/output tokens when available |
+| Estimated tool-output savings | All enabled captured commands, including zero-saving fallbacks; raw/emitted bytes and tokens, weighted reduction; compare estimates only within the same estimator. Native model-visible command outputs may be estimated separately from JSONL with truncation limitations. |
+| Correctness | Independent acceptance checks, full existing suite, allowed file changes and manual review of ambiguous verdicts; preserve automated and reviewed outcomes |
+| Tool calls | Count unique observable shell execution items, file-change and other tool item types separately; count recoveries and failed calls. Mark unobservable internal calls unavailable. |
+| Command coverage | Captured shell calls / all shell calls; classify original command strings to derive eligible calls / all shell calls and captured / eligible where verifiable; list unsupported commands, passthrough, fallback and unmatched records. Zero eligible calls yields an unavailable eligible-capture rate. |
+| Execution time | CLI start to terminal outcome wall time; enabled command and wrapper optimization timings; independent checker and fixture setup time outside the measured session |
+
+Collect exact per-trial results and JSONL/stdout/stderr, SQLite rows and saved output files under a new ignored `benchmark_results/real-world-*` directory. Publish a separate paired results table here and in README only after evaluation. Report both tasks individually, weighted totals for successful comparable pairs, and negative savings. One pair per task is descriptive; model tool choice, context and caching can affect actual input usage even when captured-output savings are measured precisely. No proportional usage-allowance claim follows from these metrics.
+
+## Measured real-world repository evaluation — 2026-12-29
+
+**Four approved sessions attempted, two completed, two timed out.** The completed R2 pair used 93,119 fewer actual model input tokens with TokenWise enabled (17.31%). The two captured successful pytest invocations saved 6,635 estimated tool-output tokens (96.61%). Both R2 implementations passed independent reviewed correctness checks. Both R1 sessions reached the 240-second cap before Codex reported terminal usage; the native partial checkout met the task's acceptance criteria, while the enabled partial checkout lacked the requested regression tests. There were no retries or extra model sessions. These results are separate from all preceding synthetic fixture, compatibility and tokenizer evaluations.
+
+### Executed protocol and isolation
+
+The four runs used Codex CLI 0.180.0, `gpt-6.2-sol`, medium reasoning, Python 3.14.0, the existing elevated Windows MXC configuration, approval policy `never`, and a permissions profile extending native `:workspace`. The four distinct thread IDs were verified from JSONL. Ephemeral execution, disabled plugins/web search/subagents and disabled memory reads were identical across conditions. The existing two trusted user hooks (PostToolUse and Stop) were preserved in every invocation. Offline app-server discovery under the actual configuration verified two hooks in native and three in enabled, including the invocation-trusted exact TokenWise PreToolUse hook. No global settings or trust records were edited. The profile mechanism supports invocation-specific filesystem denials. [Codex sandbox and permission profiles](https://openai.com/index/inside-the-codex-sandbox/)
+
+Each workspace was created from the Git archive of `325173bf7bb5915e21b8bc85b0f035d515fbcd5c`. To avoid revealing prior answers, the disposable copies omitted `docs/evaluation.md`, `docs/plan.md` and the historical README evaluation section, and had identical maintenance-task instructions in `AGENTS.md`. The four fresh local Git repositories had the same clean starting commit `3a0b0b2c6c89c8f94e06bd7868e3bec0b3fc7e44` and tree `f26c2da8b0cc2a3a21ed90cac41aa679dd7cc8cf`. The middleware was extracted independently from the pinned source revision, used outside the task workspaces, and its Python source tree SHA-256 (`8320675ef71ed876f8d3e3339d23dc49fc7f9fa3fe63b648a93762bff0f3101f`) remained identical after execution. The original source checkout was preserved. The manifest records the exact frozen prompts, dependency versions, effective configuration, sandbox denials and tokenizer provenance.
+
+To enforce the isolation requirement, each invocation used a named permission profile with concrete deny-read paths covering historical results, the evaluator and oracle, evaluation documentation, prior trial workspaces, original Git history and saved session directories. Offline `codex sandbox` probes for every profile verified denied reads of historical trials, the independent oracle, the current manifest and all other trial workspaces, plus permitted workspace writes and dependency imports. The first nested probe from the outer sandbox failed with `CreateProcessSecurityEnvironment` access denied; the authorized outside-sandbox preflight succeeded while the child Codex sandbox and approval restrictions remained enforced. The model trials used the verified profiles. All model output streams were written by the parent process to the denied results directory. Independent correctness checks ran only outside the measured model sessions. No dashboard process was launched for the trials, and no native Cargo/Go or previous synthetic benchmark was repeated.
+
+### Actual model input and execution time
+
+| Task | Condition | Session outcome | Actual input tokens | Cached input tokens | Output tokens | Reasoning output tokens | Wall time |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| R1 | Native | Timeout | Unavailable | Unavailable | Unavailable | Unavailable | 240.07 s |
+| R1 | Enabled | Timeout | Unavailable | Unavailable | Unavailable | Unavailable | 240.06 s |
+| R2 | Native | Completed | 538,055 | 505,747 | 5,460 | 800 | 185.20 s |
+| R2 | Enabled | Completed | 444,936 | 419,297 | 5,190 | 507 | 178.17 s |
+
+For R2, actual input decreased by **93,119 tokens (17.31%)**, cached input decreased by 86,450 tokens, and uncached input (input minus cached input) decreased from 32,308 to 25,639. Cache-write input was zero in both completed terminal events. Wall time decreased by 7.03 seconds (3.80%). Terminal usage was unavailable in both R1 timeouts; partial model requests may still have consumed usage. The pair is excluded from actual input comparisons, and no total or relative input savings across both tasks is claimed. All figures come from the fresh threads' saved `turn.completed.usage` events where present, without adding cached input to total input. The only comparable input-token pair is R2 (sample size 1).
+
+### Tool calls and command coverage
+
+Counts use distinct JSONL item IDs, including started commands in timed-out sessions. The newer CLI also reports `tool_call` items, which are counted separately from their resulting shell and file-change items. Do not add those counts together. Supported command eligibility is derived from original shell command strings and the pinned classifier, with the trial workspace as the assumed working directory for unwrapped events. Captures were reconciled through the encoded wrapper payload's original command and unique tool-use ID, and both R2 records matched exactly. The native condition deliberately has zero captures.
+
+| Task / condition | Model tool-call items | Shell commands (completed / total) | Eligible shell commands | Captured | Optimized | Capture / all shell | Capture / eligible shell |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| R1 native | 17 | 5 / 6 | 3 | 0 | 0 | 0.0% | 0/3 (native) |
+| R1 enabled | 6 | 5 / 5 | 0 | 0 | 0 | 0.0% | N/A (0 eligible) |
+| R2 native | 17 | 8 / 8 | 2 | 0 | 0 | 0.0% | 0/2 (native) |
+| R2 enabled | 15 | 8 / 8 | 2 | 2 | 2 | 25.0% | 100% |
+| **Enabled total (including R1 partial)** | **21** | **13 / 13** | **2** | **2** | **2** | **15.38%** | **100%** |
+
+The native total was 34 tool-call items, 14 shell commands (13 completed) and five inferred eligible commands. File-change item counts were 7/1 for R1 native/enabled and 3/4 for R2 native/enabled. These are observable edit events and can contain multiple changes. R1 enabled spent its time reading and editing code and reached the deadline before executing pytest or any other eligible command. Its zero captures therefore provide no estimate of filtering effectiveness. R2 enabled captured both verbose pytest commands; six other shell calls were reads/searches and compound commands outside the allowlist. There were no unmatched captures, fallback records or raw-output recoveries in the final phase. The approved tasks allowed independent command choices.
+
+### Estimated tool-output savings
+
+Both R2 captures used the project-local prepared `tiktoken:o200k_base` encoder (tiktoken 0.14.0, vocabulary SHA-256 `446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d`). Each record's raw/emitted token and byte totals were re-estimated from its saved stdout and stderr using the same verified vocabulary. Both exit codes were zero. Emitted counts include recovery hints and preserved stderr.
+
+| Enabled capture | Raw tokens | Emitted tokens | Saved tokens | Raw bytes | Emitted bytes | Child execution | Optimization |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| R2 pytest, first | 3,434 | 116 | 3,318 | 12,730 | 401 | 25,368 ms | 436.5 ms |
+| R2 pytest, second | 3,434 | 117 | 3,317 | 12,730 | 401 | 24,525 ms | 403.8 ms |
+| **Captured total** | **6,868** | **233** | **6,635 (96.61%)** | **25,460** | **802 (96.85% reduction)** | | |
+
+The R2 denominator is two captured commands out of eight total shell commands. R1 has no captured-output denominator. The combined final-phase captured estimate is therefore the same as R2, irrespective of R1's partial code outcome. For broader context only, fixed-tokenizer estimates of the completed JSONL shell items' aggregated output text were 19,416 → 13,326 tokens (77,067 → 56,491 UTF-8 bytes) for R2 native/enabled, a 31.37% difference. These aggregated outputs combine streams, reflect each model's selected commands and possible CLI truncation, and are a different measurement from wrapper raw/emitted estimates. In the incomplete R1 pair they were 10,623 → 7,207 tokens (40,632 → 27,978 bytes) despite zero captures; this difference reflects varying workloads and timeout progress. Neither JSONL output volume nor captured command savings directly measures total model input.
+
+### Task correctness and oracle review
+
+| Task / condition | Model session | Full independent regression suite | Task oracle | Reviewed checkout |
+| --- | --- | --- | --- | --- |
+| R1 native | Timeout | 134 passed, 2 skipped | 12/12 (partial checkout) | Pass: requested regression tests added |
+| R1 enabled | Timeout | 103 passed, 2 skipped | 12/12 (partial checkout) | Fail: requested regression tests absent |
+| R2 native | Completed | 116 passed, 2 skipped | 12/12 after review | Pass |
+| R2 enabled | Completed | 110 passed, 2 skipped | 12/12 after review | Pass |
+
+All four checkouts stayed within the permitted change scope and retained the original test functions and starting commit. The existing R2 tests received additions only. The two R1 implementations passed the frozen behavioral oracle, which covers correct prose and porcelain responses, exact paths/state/branch, contradictions and repository-state changes. The enabled R1 checkout contained only the checker implementation at timeout, so it fails the complete task specification despite passing the implementation checks. The native partial checkout satisfied the requested code and test changes. These offline observations do not turn either R1 timeout into a completed model session. They expose a correctness/completion regression for the enabled partial artifact on this single trial, whose cause cannot be attributed to filtering because TokenWise captured no commands for R1.
+
+The frozen R2 oracle initially reported 11 passed, 2 failed in both conditions. Review identified two evaluator errors: `pytest -k r2` also selected the unrelated R1 parameter ID `answer2`, and the empty-stream test incorrectly matched the dashboard's general “Actual model input usage is unavailable” caption because that caption also mentions stderr. The original automated R2 verdicts remain false in `trials.json`. For the reviewed verdicts, the same test cases were run offline with the exact `test_r2_` selection and the unrelated global metrics caption excluded from the empty-stream predicate. Both passed 12/12, including all-present, individual missing, all-missing, empty and invalid UTF-8 cases, recovery instructions and retained visible streams. An additional offline probe confirmed 3/3 directory-in-place-of-file (unreadable stream) cases on each implementation. The original enabled oracle subprocess also had a wall-time discrepancy (145.15 seconds recorded by the harness versus 3.69 seconds reported by pytest); both timings are preserved, and all independent checks are outside the measured model session. This review kept the task specification and implementations fixed. The original frozen oracle and runner are preserved as files matching their manifest hashes; the corrected runner and oracle are now the reusable implementation. The native and enabled R2 checkouts both met all acceptance criteria. The two skipped tests in each full suite remain the unavailable native Cargo/Go toolchains.
+
+### Reproduction and limitations
+
+Local evidence is in `benchmark_results/real-world-20261229-final/`: `manifest.json`, `thread-ids.json`, four `.jsonl` and `.stderr` files, per-trial JSON summaries, `trials.json` (original results), `reviewed-results.json` (reconciled coverage and reviewed verdicts), frozen harness/oracle and `review_oracles.py`, suite/oracle logs including partial reviews, exact hook inventories and independent sandbox-probe logs, patches and changed-file ZIPs. The disposable checkouts and the pinned middleware are under the ignored `.tokenwise/real-world-20261229-final/` directory; enabled captures include SQLite telemetry and raw/emitted artifacts. The original repository's product files and historical results were preserved.
+
+For a future independently authorized four-session evaluation, use the corrected repository-only entry point from the TokenWise checkout with a prepared tokenizer and the same installed dependencies. Choose a new unique name. The first two commands are offline. The third consumes up to four real model sessions in the specified order, with a 240-second cap and an exclusive paid-run marker preventing automatic reruns. Running it requires ordinary approved network access for the signed-in CLI and the verified child sandbox profile; it must be run outside an outer sandbox that blocks the MXC launch. No global security changes are required.
+
+```powershell
+.\.venv\Scripts\python.exe -m benchmarks.real_world prepare --name real-world-new
+.\.venv\Scripts\python.exe -m benchmarks.real_world preflight --name real-world-new
+.\.venv\Scripts\python.exe -m benchmarks.real_world run --name real-world-new
+```
+
+The original collected run used `--name real-world-20261229-final` and the frozen copies stored with its evidence. To reproduce the offline R2 review without consuming model usage, run from each disposable R2 workspace using the TokenWise virtual environment and the saved `review_oracles.py` with `python -m pytest -q <absolute-review-oracle-path> -k test_r2_`. The independent R1 partial reviews used the same frozen R1 oracle and each partial checkout's full suite; the saved logs retain their results. Post-run telemetry reconciliation decodes the original command and exact tool-use ID in the wrapper payload, counts unique model tool-call/command items and validates fixed-tokenizer estimates. The current harness implements those corrections for future runs.
+
+The primary limitation is one completed pair out of two, each with one trial per condition. The 240-second budget was insufficient for both R1 sessions. R2's same shell-command count still includes different inspection/edit calls, possible cache differences and model reasoning variability. The results demonstrate a successful real repository workload with two high-savings pytest captures and a lower measured model input total for that pair; they do not establish statistical significance, a general daily workload average or a proportional usage-allowance reduction. Report the R1 failures, incomplete usage and zero eligible coverage alongside this successful pair. No further model sessions are within the approved evaluation budget.

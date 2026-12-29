@@ -32,6 +32,10 @@ Each original primary task had one paired trial, with an additional controlled G
 
 The original three workloads retained 86.4% estimated reduction. The aggregate model comparison includes a difference in pytest tool-call count; the new Git pairs each used identical literal commands. The enabled Git status answer passed manual review after the frozen checker rejected its correct porcelain notation. Full evidence and reproduction instructions are in [evaluation.md](docs/evaluation.md#expanded-command-evaluation--2026-12-29).
 
+### Real-world repository evaluation (2026-12-29)
+
+Four fresh Codex 0.180.0 sessions were attempted on isolated copies of the TokenWise repository, with one pair per maintenance task. The dashboard inspection pair completed and passed reviewed correctness checks in both conditions. Actual model input decreased from **538,055 to 444,936 tokens (17.31%)**. Two captured verbose pytest commands saved **96.61% of estimated tool-output tokens** (6,868 → 233), covering 2 of 8 enabled shell commands and both eligible commands. Wall time was 185.20 → 178.17 seconds. Both Git checker sessions timed out at 240 seconds with unavailable actual input usage; their partial implementations passed the behavioral oracle, but the enabled checkout lacked requested regression tests. No sessions were retried. The one completed pair is descriptive, and historical synthetic results remain separate. See [evaluation.md](docs/evaluation.md#measured-real-world-repository-evaluation--2026-12-29) for the reviewed oracle results, coverage, isolation and reproduction commands.
+
 ## Setup
 
 TokenWise's core middleware (`hook`, `runner`, `cli`, `filters`, `storage`, `metrics`) uses the Python standard library and runs without Streamlit or `tiktoken`. Optional packages enable accurate local token estimation (`tiktoken`), the local dashboard (`streamlit`), and unit tests (`pytest`):
