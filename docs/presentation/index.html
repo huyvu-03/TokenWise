@@ -29,17 +29,37 @@ h2{font-size:46px;letter-spacing:-1.5px;line-height:1.15}
 .diagram img{display:block;width:100%;height:100%;object-fit:contain}
 .diagram-label{position:absolute;right:40px;top:35px;color:var(--teal);font-weight:700;font-size:19px;text-align:right}
 .diagram-caption{position:absolute;bottom:10px;left:40px;font-size:16px;color:var(--muted)}
-.metrics{display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px;margin-top:42px}
-.metric{border-top:2px solid var(--border);padding-top:18px}
-.metric:first-child{border-color:var(--teal)}
-.metric .kind{font-size:19px;line-height:1.2;font-weight:700;color:var(--muted)}
-.metric strong{display:block;font-size:76px;letter-spacing:-4px;line-height:1.12;color:var(--teal);font-variant-numeric:tabular-nums;margin:12px 0}
-.metric .desc{font-size:23px;line-height:1.3;min-height:62px}
-.metric .counts{font-size:19px;color:var(--muted);margin-top:13px;font-variant-numeric:tabular-nums}
+.filter-results{display:grid;grid-template-columns:0.85fr 1.15fr;gap:56px;margin-top:36px}
+.filter-total{border-top:2px solid var(--teal);padding-top:18px}
+.metric-kind{font-size:19px;line-height:1.2;font-weight:700;color:var(--muted)}
+.metric-number{display:block;font-size:96px;letter-spacing:-5px;line-height:1.1;color:var(--teal);font-variant-numeric:tabular-nums;margin:12px 0}
+.metric-description{font-size:25px;line-height:1.3}
+.metric-counts{font-size:22px;color:var(--muted);margin-top:16px;font-variant-numeric:tabular-nums}
+.chart-heading{font-size:21px;font-weight:700;margin-bottom:10px}
+.chart-caption{font-size:17px;line-height:1.3;color:var(--muted)}
+.filter-chart{display:grid;gap:14px;margin-top:22px}
+.filter-bar{display:grid;grid-template-columns:170px 1fr 70px;gap:12px;align-items:center;font-size:21px}
+.bar-track{height:17px;background:#141414}
+.bar-fill{height:100%;background:var(--teal);width:var(--value)}
+.bar-value{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.agent-results{margin-top:28px;border-top:1px solid var(--border)}
+.agent-pair{display:grid;grid-template-columns:235px minmax(0,1fr) 185px;gap:22px;align-items:center;padding:19px 0;border-bottom:1px solid var(--border)}
+.pair-title{font-size:23px;font-weight:700;line-height:1.25}
+.pair-title small{display:block;margin-top:6px;font-size:18px;color:var(--muted);font-weight:400}
+.pair-bars{display:grid;gap:9px}
+.usage-bar{display:grid;grid-template-columns:115px 1fr 100px;gap:10px;align-items:center;font-size:18px}
+.usage-bar .bar-track{height:18px;background:transparent}
+.usage-bar.native .bar-fill{background:#77777f}
+.usage-bar .bar-value{font-weight:400}
+.pair-gain{text-align:right;color:var(--teal);font-size:52px;letter-spacing:-2px;font-variant-numeric:tabular-nums;font-weight:700}
+.pair-gain small{display:block;font-size:18px;letter-spacing:0;color:var(--muted);font-weight:400}
 .evidence{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:28px;border-top:1px solid var(--border);padding-top:24px;margin-top:30px}
 .evidence strong{display:block;font-size:32px;line-height:1.1;margin-bottom:8px}
 .evidence p{font-size:20px;line-height:1.3;color:var(--muted)}
+.filter-evidence{grid-template-columns:1fr 1fr}
+.agent-evidence{margin-top:10px;padding-top:12px;border-top:0;grid-template-columns:1.3fr 1fr 1fr;gap:24px}
 .caveat{margin-top:28px;font-size:18px;color:var(--muted);line-height:1.45;max-width:1100px}
+.agent-caveat{margin-top:22px}
 .source{font-size:16px;color:var(--muted);margin-top:12px}
 .demo{display:grid;grid-template-columns:0.8fr 1.2fr;align-items:center;gap:70px;height:100%}
 .demo h2{font-size:82px;letter-spacing:-4px;line-height:1}
@@ -94,19 +114,62 @@ dialog button{margin-top:24px;padding:8px 16px;font:inherit;background:#141414;c
   <span class="diagram-label">Kiến trúc &amp; cơ chế hoạt động</span>
   <p class="diagram-caption">Giữ native approval &amp; sandbox của Codex · Không cần thêm LLM call.</p>
 </section>
-<section class="slide" aria-label="Đánh giá và kết quả" data-notes="65 giây · 65.3% là ước tính tool-output trên 15 ca, gồm cả fixture Cargo/Go và fallback. 9.70% và 17.31% là actual model input quan sát từ các cặp hoàn thành, lần lượt 5 synthetic và 1 real-world. Số lần gọi tool cũng khác nhau giữa các phiên. Kiểm tra retention đạt 49/49, regression 103 passed và 2 skipped do thiếu toolchain. Cặp real-world dashboard maintenance đạt 12/12 oracle sau review ở cả hai chế độ. Mẫu nhỏ và chỉ hỗ trợ một số lệnh; các kết quả mang tính mô tả. Chi tiết tại docs/evaluation.md.">
-  <h2>Đánh giá và kết quả</h2>
-  <div class="metrics">
-    <div class="metric"><p class="kind">ƯỚC TÍNH GIẢM · TOOL OUTPUT</p><strong>65.3%</strong><p class="desc">15 ca deterministic<br>và output fixtures</p><p class="counts">6,124 → 2,127 tokens</p></div>
-    <div class="metric"><p class="kind">THỰC ĐO GIẢM · MODEL INPUT</p><strong>9.70%</strong><p class="desc">5 cặp tác vụ<br>synthetic</p><p class="counts">249,041 → 224,877 tokens</p></div>
-    <div class="metric"><p class="kind">THỰC ĐO GIẢM · MODEL INPUT</p><strong>17.31%</strong><p class="desc">1 cặp tác vụ real-world<br>đã hoàn thành</p><p class="counts">538,055 → 444,936 tokens</p></div>
+<section class="slide" aria-label="Đánh giá hiệu quả lọc output" data-notes="35 giây · 65.3% là mức giảm tool-output ước tính trong lần chạy mới nhất với tiktoken o200k_base, trên 15 ca gồm lệnh thực tế, fixture Cargo/Go và các ca fallback. Biểu đồ lấy tỷ lệ 5 workload thành công từ bảng expanded ban đầu trong evaluation.md. Pytest và logs giảm mạnh nhờ output lặp, Git giảm ít hơn vì bộ lọc giữ thông tin quan trọng. 49/49 kiểm tra retention đạt; regression mới nhất 103 passed, 2 skipped do thiếu toolchain.">
+  <h2>Đánh giá hiệu quả lọc output</h2>
+  <div class="filter-results">
+    <div class="filter-total">
+      <p class="metric-kind">ƯỚC TÍNH GIẢM · TOOL OUTPUT</p>
+      <strong class="metric-number">65.3%</strong>
+      <p class="metric-description">15 ca benchmark<br>gồm deterministic và output fixtures</p>
+      <p class="metric-counts">6,124 → 2,127 tokens</p>
+      <p class="chart-caption">Ước tính bằng tiktoken · o200k_base</p>
+    </div>
+    <div role="group" aria-label="Tỷ lệ giảm tool output ước tính theo lệnh">
+      <p class="chart-heading">Tỷ lệ giảm tool output theo lệnh</p>
+      <p class="chart-caption">5 workload thành công · đợt expanded ban đầu</p>
+      <div class="filter-chart">
+        <div class="filter-bar"><span>pytest</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:88.6%"></div></div><span class="bar-value">88.6%</span></div>
+        <div class="filter-bar"><span>Application logs</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:89.1%"></div></div><span class="bar-value">89.1%</span></div>
+        <div class="filter-bar"><span>Git status</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:33%"></div></div><span class="bar-value">33.0%</span></div>
+        <div class="filter-bar"><span>Git diff</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:23.2%"></div></div><span class="bar-value">23.2%</span></div>
+        <div class="filter-bar"><span>Git log</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:7.7%"></div></div><span class="bar-value">7.7%</span></div>
+      </div>
+      <p class="chart-caption" style="margin-top:12px">Thang đo 0–100% · token giảm theo tokenizer</p>
+    </div>
   </div>
-  <div class="evidence">
+  <div class="evidence filter-evidence">
     <div><strong>103 passed</strong><p>Regression suite · 2 skipped</p></div>
     <div><strong>49/49</strong><p>Kiểm tra retention thông tin quan trọng</p></div>
-    <div><strong>12/12 · 12/12</strong><p>Real-world oracle (sau review)<br>Native và Enabled đều đạt</p></div>
   </div>
-  <p class="caveat">Mẫu nhỏ, phạm vi lệnh giới hạn. Mức giảm actual input còn phụ thuộc vào cách model thực hiện tác vụ.</p>
+  <p class="source">Nguồn · docs/evaluation.md · 29/12/2026</p>
+</section>
+<section class="slide" aria-label="Đánh giá trên tác vụ Coding Agent" data-notes="35 giây · Actual model input được ghi nhận từ usage khi phiên hoàn thành. 5 cặp synthetic giảm 9.70%, trong khi cặp real-world R2 (dashboard maintenance) đã hoàn thành giảm 17.31%. Cả hai triển khai R2 đều đạt 12/12 kiểm thử nghiệm thu sau review. TokenWise capture 2/8 shell call trong phiên enabled, gồm cả 2/2 lệnh đủ điều kiện. Mẫu nhỏ, phạm vi lệnh giới hạn; số lượng tool call, cache và cách model thực hiện tác vụ có thể ảnh hưởng đến kết quả.">
+  <h2>Đánh giá trên tác vụ Coding Agent</h2>
+  <p class="chart-caption" style="margin-top:14px">Actual model input tokens · số liệu usage khi phiên hoàn thành · cùng thang đo</p>
+  <div class="agent-results" role="group" aria-label="So sánh actual model input tokens giữa Native và TokenWise">
+    <div class="agent-pair">
+      <p class="pair-title">Synthetic<small>5 cặp tác vụ</small></p>
+      <div class="pair-bars">
+        <div class="usage-bar native"><span>Native</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:46.285%"></div></div><span class="bar-value">249,041</span></div>
+        <div class="usage-bar"><span>TokenWise</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:41.794%"></div></div><span class="bar-value">224,877</span></div>
+      </div>
+      <strong class="pair-gain">9.70%<small>giảm input</small></strong>
+    </div>
+    <div class="agent-pair">
+      <p class="pair-title">Real-world R2<small>1 cặp đã hoàn thành</small></p>
+      <div class="pair-bars">
+        <div class="usage-bar native"><span>Native</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:100%"></div></div><span class="bar-value">538,055</span></div>
+        <div class="usage-bar"><span>TokenWise</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:82.693%"></div></div><span class="bar-value">444,936</span></div>
+      </div>
+      <strong class="pair-gain">17.31%<small>giảm input</small></strong>
+    </div>
+  </div>
+  <div class="evidence agent-evidence">
+    <div><strong>Pass / Pass</strong><p>R2 · Native và TokenWise đều đạt<br>12/12 kiểm thử nghiệm thu (sau review)</p></div>
+    <div><strong>2/8</strong><p>Shell calls được capture<br>trong phiên R2 enabled</p></div>
+    <div><strong>2/2</strong><p>Lệnh đủ điều kiện<br>đều được tối ưu</p></div>
+  </div>
+  <p class="caveat agent-caveat">Mẫu nhỏ, phạm vi lệnh giới hạn. Mức giảm actual input còn phụ thuộc vào cách model thực hiện tác vụ.</p>
   <p class="source">Nguồn · docs/evaluation.md · 29/12/2026</p>
 </section>
 <section class="slide" aria-label="Live demo" data-notes="85 giây · Chuẩn bị sẵn fixture smoke theo README, tin cậy hook trong Codex và mở dashboard localhost. Tắt optimization, chạy python scripts/demo_logs.py trong Codex, rồi bật và chạy lại cùng lệnh. Chuyển sang dashboard, chỉ ra estimated metrics và command history. Mở record mới, so sánh raw/emitted stdout rồi chỉ lệnh tokenwise show với run ID. Nếu thời gian hạn chế, ưu tiên record đã capture từ M5 để minh họa recovery.">
@@ -131,7 +194,7 @@ dialog button{margin-top:24px;padding:8px 16px;font:inherit;background:#141414;c
 </section>
 <nav id="nav" aria-label="Điều khiển trình chiếu">
   <button id="prev" aria-label="Slide trước" title="Slide trước (←)">←</button>
-  <span id="counter" aria-live="polite">01 / 06</span>
+  <span id="counter" aria-live="polite">01 / 07</span>
   <button id="next" aria-label="Slide sau" title="Slide sau (→)">→</button>
   <button id="notes" aria-label="Ghi chú thuyết trình" title="Ghi chú (N)">N</button>
   <button id="fullscreen" aria-label="Toàn màn hình" title="Toàn màn hình (F)">⛶</button>
