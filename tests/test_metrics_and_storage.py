@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import builtins
+import base64
+import hashlib
 import io
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -67,6 +70,56 @@ def test_missing_tokenizer_cache_uses_offline_estimate(tmp_path: Path, monkeypat
         assert metrics.estimate_tokens_from_bytes(b"12345678") == (2, metrics.FALLBACK_ESTIMATOR_NAME)
     finally:
         metrics.reset_estimator_cache()
+
+
+def test_prepared_tokenizer_loads_offline_and_corruption_falls_back(tmp_path, monkeypatch) -> None:
+    tiktoken = pytest.importorskip("tiktoken")
+    vocabulary = b"".join(base64.b64encode(bytes([i])) + b" " + str(i).encode() + b"\n" for i in range(256))
+    monkeypatch.setattr(metrics, "_ENCODING_SHA256", hashlib.sha256(vocabulary).hexdigest())
+    cache = metrics.tokenizer_cache_dir(tmp_path)
+    cache.mkdir()
+    metrics._vocabulary_path(cache).write_bytes(vocabulary)
+
+    def setup_encoder(name):
+        assert name == metrics.TIKTOKEN_ENCODING
+        assert os.environ["TIKTOKEN_CACHE_DIR"] == str(cache.resolve())
+        return tiktoken.Encoding(name, pat_str=r"(?s:.)", mergeable_ranks={bytes([i]): i for i in range(256)}, special_tokens={})
+
+    monkeypatch.setattr(tiktoken, "get_encoding", setup_encoder)
+    previous = os.environ.get("TIKTOKEN_CACHE_DIR")
+    metrics.prepare_tokenizer(cache)
+    assert os.environ.get("TIKTOKEN_CACHE_DIR") == previous
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("runtime attempted to use a network-capable tokenizer loader")
+
+    monkeypatch.setattr(tiktoken, "get_encoding", forbidden)
+    monkeypatch.setattr("urllib.request.urlopen", forbidden)
+    try:
+        assert metrics.estimate_tokens_from_bytes(b"abc", cache_dir=cache) == (3, "tiktoken:o200k_base")
+        metadata = cache / metrics._METADATA_NAME
+        metadata_bytes = metadata.read_bytes()
+        metadata.write_text("invalid", encoding="utf-8")
+        metrics.reset_estimator_cache()
+        assert metrics.estimate_tokens_from_bytes(b"abcdefgh", cache_dir=cache) == (2, metrics.FALLBACK_ESTIMATOR_NAME)
+        metadata.write_bytes(metadata_bytes)
+        metrics._vocabulary_path(cache).write_bytes(b"corrupt")
+        metrics.reset_estimator_cache()
+        assert metrics.estimate_tokens_from_bytes(b"abcdefgh", cache_dir=cache) == (2, metrics.FALLBACK_ESTIMATOR_NAME)
+        metrics._vocabulary_path(cache).unlink()
+        metrics.reset_estimator_cache()
+        assert metrics.estimate_tokens_from_bytes(b"abcdefgh", cache_dir=cache) == (2, metrics.FALLBACK_ESTIMATOR_NAME)
+    finally:
+        metrics.reset_estimator_cache()
+
+
+def test_run_metrics_use_one_estimator_when_counts_disagree() -> None:
+    counts = iter([(100, "tiktoken:o200k_base"), (2, metrics.FALLBACK_ESTIMATOR_NAME), (10, "tiktoken:o200k_base")])
+    result = metrics.compute_run_metrics(raw_stdout=b"a" * 40, raw_stderr=b"b" * 8,
+                                         emitted_stdout=b"c" * 4, command_duration_ms=0,
+                                         optimization_duration_ms=0, estimator_fn=lambda _: next(counts))
+    assert result.estimator == metrics.FALLBACK_ESTIMATOR_NAME
+    assert (result.input_tokens, result.output_tokens, result.saved_tokens) == (12, 3, 9)
 
 
 def test_recovery_reports_missing_stderr(tmp_path: Path) -> None:

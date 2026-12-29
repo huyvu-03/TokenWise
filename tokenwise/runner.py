@@ -25,7 +25,7 @@ if __package__ in (None, ""):
 
 from tokenwise.commands import validate_decoded_command
 from tokenwise.filters import apply_filter
-from tokenwise.metrics import FALLBACK_ESTIMATOR_NAME, RunMetrics, compute_run_metrics
+from tokenwise.metrics import FALLBACK_ESTIMATOR_NAME, RunMetrics, compute_run_metrics, tokenizer_cache_dir
 from tokenwise.storage import (
     OUTPUTS_DIR_NAME,
     STDERR_RAW_NAME,
@@ -361,6 +361,7 @@ def run_wrapped_command(
                         opt_ms = (time.perf_counter_ns() - opt_start_ns) / 1_000_000.0
                         try:
                             candidate_metrics = compute_run_metrics(
+                                cache_dir=tokenizer_cache_dir(data_dir),
                                 raw_stdout=raw_stdout_bytes,
                                 raw_stderr=raw_stderr_bytes,
                                 emitted_stdout=candidate_bytes,
@@ -437,6 +438,7 @@ def run_wrapped_command(
                     raw_stderr_bytes = stderr_tmp.read()
                 try:
                     raw_metrics = compute_run_metrics(
+                        cache_dir=tokenizer_cache_dir(data_dir),
                         raw_stdout=raw_stdout_bytes,
                         raw_stderr=raw_stderr_bytes,
                         emitted_stdout=raw_stdout_bytes,

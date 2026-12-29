@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from tokenwise.commands import ps_single_quote
+from tokenwise.metrics import prepare_tokenizer, tokenizer_cache_dir, estimate_tokens_from_bytes
 from tokenwise.storage import (
     atomic_write_text,
     get_data_dir,
@@ -261,6 +262,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_install = sub.add_parser("install", help="Install project-local Codex PreToolUse hook")
     p_install.add_argument("--project", default=None, help="Target project root directory")
+    p_install.add_argument("--prepare-tokenizer", action="store_true", help="Prepare the persistent optional tokenizer cache (may download vocabulary at setup)")
     p_install.add_argument(
         "--log-script",
         action="append",
@@ -308,6 +310,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{action} TokenWise hook in {result['hooks_path']}")
         print(f"Data directory: {result['data_dir']}")
         print(f"Optimization state: {state_label}")
+        if args.prepare_tokenizer:
+            try:
+                prepare_tokenizer(tokenizer_cache_dir(result["data_dir"]))
+                print("Tokenizer cache prepared.")
+            except Exception as exc:
+                print(f"Tokenizer preparation unavailable ({type(exc).__name__}); using byte estimate if needed.", file=sys.stderr)
         print("Next steps:")
         print("  1. Start Codex in this project and review/trust the PreToolUse hook.")
         if not result["enabled"]:
@@ -359,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
             state_desc = "disabled (state.json invalid)"
         print(f"Optimization:  {state_desc}")
         print(f"Data dir:      {data_dir}")
+        print(f"Estimator:     {estimate_tokens_from_bytes(b'', cache_dir=tokenizer_cache_dir(data_dir))[1]}")
         scripts = config.get("log_scripts", [])
         print(f"Log scripts:   {', '.join(scripts) if scripts else '(none configured)'}")
         try:
