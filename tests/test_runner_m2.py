@@ -126,7 +126,7 @@ def test_expanded_test_tool_hook_runner_with_fixture_child(
 ) -> None:
     # Exercise the real hook, validation, capture, filters and persistence with
     # a deterministic child at the process boundary, even without Rust or Go.
-    project = tmp_path / "test tool fixture"
+    project = tmp_path / "test tool fixture {literal}"
     project.mkdir()
     exe = project / (command.split()[0] + ".exe")
     exe.touch()

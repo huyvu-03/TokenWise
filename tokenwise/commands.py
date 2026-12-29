@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-# Characters rejected anywhere in a command because of PowerShell/shell
-# metacharacter, interpolation, escape, or multi-statement semantics.
-_ALWAYS_FORBIDDEN_CHARS = frozenset("\r\n\x00|&;><`$(){}*?[]~#‘’“”")
+# Characters conservatively rejected in both shell text and decoded argv.
+_ALWAYS_FORBIDDEN_CHARS = frozenset("\r\n\x00|&;><`$()*?[]~#‘’“”")
 
-# Additional characters rejected when unquoted.
-_UNQUOTED_FORBIDDEN_CHARS = frozenset("@,%")
+# Braces are literal inside quotes (and in shell=False argv), but unquoted
+# braces can start PowerShell script blocks or terminate the fallback block.
+_UNQUOTED_FORBIDDEN_CHARS = frozenset("@,%{}")
 
 _PYTEST_ALLOWED_FLAGS = frozenset({"-v", "-q"})
 _GIT_LOG_FLAGS = frozenset(
@@ -518,87 +518,33 @@ def classify_command(
     head_name = Path(head).name.lower()
     rest = tokens[1:]
 
-    # 1. Direct `pytest ...`
+    # Select the category from the original command head before resolving it.
+    # All argument and resolved-executable checks use the wrapper validator.
     if head_name in _PYTEST_NAMES:
-        exe = resolve_native_executable(
-            head, allowed_names=_PYTEST_NAMES, cwd=effective_cwd, env=env
-        )
-        if exe and _validate_pytest_args(rest):
-            return CommandMatch(
-                category="pytest",
-                argv=(exe, *rest),
-                original_command=command.strip(),
-            )
+        category, allowed_names = "pytest", _PYTEST_NAMES
+    elif head_name in _PYTHON_NAMES:
+        category = "pytest" if rest[:2] == ["-m", "pytest"] else "logs"
+        allowed_names = _PYTHON_NAMES
+    elif head_name in _GIT_NAMES:
+        category, allowed_names = "git", _GIT_NAMES
+    elif head_name in _CARGO_NAMES:
+        category, allowed_names = "cargo_test", _CARGO_NAMES
+    elif head_name in _GO_NAMES:
+        category, allowed_names = "go_test", _GO_NAMES
+    else:
         return None
 
-    # 2. `python -m pytest ...` OR configured finite log script `python <script.py>`
-    if head_name in _PYTHON_NAMES:
-        exe = resolve_native_executable(
-            head, allowed_names=_PYTHON_NAMES, cwd=effective_cwd, env=env
-        )
-        if not exe:
-            return None
-        if len(rest) >= 2 and rest[0] == "-m" and rest[1] == "pytest":
-            if _validate_pytest_args(rest[2:]):
-                return CommandMatch(
-                    category="pytest",
-                    argv=(exe, "-m", "pytest", *rest[2:]),
-                    original_command=command.strip(),
-                )
-            return None
-        if len(rest) == 1 and _matches_configured_log_script(
-            rest[0],
-            project_root=project_root,
-            cwd=effective_cwd,
-            log_scripts=log_scripts,
-        ):
-            return CommandMatch(
-                category="logs",
-                argv=(exe, rest[0]),
-                original_command=command.strip(),
-            )
+    exe = resolve_native_executable(
+        head, allowed_names=allowed_names, cwd=effective_cwd, env=env
+    )
+    if exe is None:
         return None
-
-    # 3. Read-only Git commands (`status`, `log`, `diff`) with optional project-scoped `-C` / `-c safe.directory`
-    if head_name in _GIT_NAMES:
-        exe = resolve_native_executable(
-            head, allowed_names=_GIT_NAMES, cwd=effective_cwd, env=env
-        )
-        if exe and _validate_git_args(rest, project_root=project_root, cwd=effective_cwd):
-            return CommandMatch(
-                category="git",
-                argv=(exe, *rest),
-                original_command=command.strip(),
-            )
+    argv = (exe, *rest)
+    if not validate_decoded_command(
+        category, argv, project_root=project_root, cwd=effective_cwd, log_scripts=log_scripts
+    ):
         return None
-
-    # 4. `cargo test ...`
-    if head_name in _CARGO_NAMES:
-        exe = resolve_native_executable(
-            head, allowed_names=_CARGO_NAMES, cwd=effective_cwd, env=env
-        )
-        if exe and _validate_cargo_test_args(rest):
-            return CommandMatch(
-                category="cargo_test",
-                argv=(exe, *rest),
-                original_command=command.strip(),
-            )
-        return None
-
-    # 5. `go test ...`
-    if head_name in _GO_NAMES:
-        exe = resolve_native_executable(
-            head, allowed_names=_GO_NAMES, cwd=effective_cwd, env=env
-        )
-        if exe and _validate_go_test_args(rest):
-            return CommandMatch(
-                category="go_test",
-                argv=(exe, *rest),
-                original_command=command.strip(),
-            )
-        return None
-
-    return None
+    return CommandMatch(category=category, argv=argv, original_command=command.strip())
 
 
 def validate_decoded_command(
@@ -609,7 +555,7 @@ def validate_decoded_command(
     cwd: Path | None = None,
     log_scripts: Sequence[str] = (),
 ) -> bool:
-    """Revalidate decoded wrapper payload arguments against the shared allowlist."""
+    """Validate literal argv before rewriting and again before shell=False execution."""
     if not isinstance(category, str) or not argv:
         return False
     if not all(isinstance(part, str) and part != "" for part in argv):

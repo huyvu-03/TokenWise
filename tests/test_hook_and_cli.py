@@ -14,6 +14,7 @@ from tokenwise.cli import (
     main as cli_main,
     uninstall_project,
 )
+from tokenwise.commands import validate_decoded_command
 from tokenwise.hook import evaluate_hook_request, main as hook_main
 from tokenwise.runner import decode_payload
 from tokenwise.storage import get_data_dir, get_hooks_path, read_enabled_state, write_enabled_state
@@ -222,3 +223,38 @@ def test_hook_rewrites_enabled_allowlisted_command(tmp_path: Path) -> None:
     assert rc == 0
     parsed = json.loads(stdout_buf.getvalue())
     assert parsed["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+
+
+def test_hook_only_rewrites_wrapper_compatible_paths(tmp_path: Path) -> None:
+    project = tmp_path / "project {literal}"
+    project.mkdir()
+    install_project(project)
+    write_enabled_state(get_data_dir(project), True)
+    event = {
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "tool_input": {"command": "git status"}, "cwd": str(project),
+    }
+
+    for dirname, expected in [("bin.{guid}", True), ("bin[ambiguous]", False)]:
+        bin_dir = tmp_path / dirname
+        bin_dir.mkdir()
+        exe = bin_dir / "git.exe"
+        exe.touch()
+        env = {"PATH": str(bin_dir), "PATHEXT": ".EXE"}
+        response = evaluate_hook_request(json.dumps(event), project_root=project, env=env)
+        assert (response is not None) == expected
+        assert validate_decoded_command(
+            "git", [str(exe.resolve()), "status"], project_root=project
+        ) == expected
+        if response is not None:
+            rewritten = response["hookSpecificOutput"]["updatedInput"]["command"]
+            decoded = decode_payload(_extract_payload_from_rewritten(rewritten))
+            assert decoded.argv == (str(exe.resolve()), "status")
+            assert validate_decoded_command(decoded.category, decoded.argv, project_root=project)
+
+    # The wrapper can accept literal braces in argv, but the hook must still
+    # reject raw PowerShell script blocks and unquoted brace-containing paths.
+    env = {"PATH": str(tmp_path / "bin.{guid}"), "PATHEXT": ".EXE"}
+    for command in ("git log { Get-Location }", "git -C project{literal} status"):
+        event["tool_input"]["command"] = command
+        assert evaluate_hook_request(json.dumps(event), project_root=project, env=env) is None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import ctypes
+import json
 import shutil
 import subprocess
 import sys
@@ -13,8 +14,8 @@ import pytest
 
 from tokenwise.cli import install_project
 from tokenwise.commands import CommandMatch, ps_single_quote
-from tokenwise.hook import build_wrapper_command, encode_payload
-from tokenwise.storage import get_data_dir, write_enabled_state
+from tokenwise.hook import build_wrapper_command, encode_payload, evaluate_hook_request
+from tokenwise.storage import get_data_dir, list_runs, read_run_streams, write_enabled_state
 
 
 @pytest.fixture(scope="module")
@@ -143,6 +144,42 @@ def test_runner_rejects_tampered_payload_without_executing(tmp_path: Path) -> No
     assert res.returncode == 2
     assert "rejected" in res.stderr.lower()
     assert not pwned.exists()
+
+
+def test_hook_executes_quoted_brace_path_in_powershell(tmp_path: Path, pwsh: str) -> None:
+    project = tmp_path / "project {literal}"
+    cwd = project / "sub directory {literal}"
+    cwd.mkdir(parents=True)
+    script = cwd / "emit {literal}.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "with Path('runs.txt').open('a') as f: f.write('1\\n')\n"
+        "sys.stdout.buffer.write(b'brace path stdout\\n')\n"
+        "sys.stderr.buffer.write(b'brace path stderr\\n')\n"
+        "sys.exit(7)\n", encoding="utf-8",
+    )
+    install_project(project, log_scripts=[script.relative_to(project).as_posix()])
+    write_enabled_state(get_data_dir(project), True)
+    py_exe = str(Path(sys.executable).resolve())
+    command = f"& {ps_single_quote(py_exe)} {ps_single_quote(str(script))}"
+    event = json.dumps({
+        "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(cwd),
+        "tool_input": {"command": command},
+    })
+    response = evaluate_hook_request(event, project_root=project)
+    assert response is not None
+    rewritten = response["hookSpecificOutput"]["updatedInput"]["command"]
+    result = subprocess.run([pwsh, "-NoProfile", "-Command", rewritten], cwd=cwd, capture_output=True)
+    assert result.returncode == 7
+    assert result.stdout.replace(b"\r\n", b"\n") == b"brace path stdout\n"
+    assert result.stderr.replace(b"\r\n", b"\n") == b"brace path stderr\n"
+    assert (cwd / "runs.txt").read_text() == "1\n"
+    runs = list_runs(get_data_dir(project))
+    assert len(runs) == 1 and runs[0].status == "fallback_nonzero"
+    assert runs[0].exit_code == 7
+    assert read_run_streams(get_data_dir(project), runs[0].run_id) == (
+        b"brace path stdout\n", b"brace path stderr\n",
+    )
 
 
 def test_shell_function_with_allowlisted_name_remains_native(tmp_path: Path, pwsh: str) -> None:

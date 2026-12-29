@@ -47,6 +47,12 @@ def test_tokenize_simple_and_quoted_paths() -> None:
     assert tokenize_simple_command("& 'C:/Program Files/Python/python.exe' -m pytest") == [
         "C:/Program Files/Python/python.exe", "-m", "pytest"
     ]
+    assert tokenize_simple_command('pytest "tests/sandbox.{guid}/test_a.py"') == [
+        "pytest", "tests/sandbox.{guid}/test_a.py"
+    ]
+    assert tokenize_simple_command("& 'C:/sandbox.{guid}/python.exe' -m pytest") == [
+        "C:/sandbox.{guid}/python.exe", "-m", "pytest"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -76,6 +82,15 @@ def test_tokenize_simple_and_quoted_paths() -> None:
         "pytest %PATH%",
         '"C:/Python/python.exe" -m pytest',
         "pytest “tests/a.py”",
+        "pytest { Get-Location }",
+        "& { pytest -v }",
+        "pytest tests/sandbox.{guid}/test_a.py",
+        "git -C sandbox.{guid} status",
+        'pytest "tests/{guid}/test_a.py"}',
+        'pytest "tests/{guid}/test_a.py"{',
+        'pytest "tests/{guid}/$env:USERNAME/test_a.py"',
+        'pytest "tests/{guid}/$(Get-Location)/test_a.py"',
+        "pytest @{ path = 'tests/a.py' }",
     ],
 )
 def test_tokenize_rejects_shell_syntax_and_uncertain_quoting(bad_cmd: str) -> None:
@@ -243,6 +258,43 @@ def test_validate_decoded_command_rechecks_allowlist(tmp_path: Path) -> None:
     assert not validate_decoded_command(
         "git", ["git", "status"], project_root=project  # non-absolute exe
     )
+
+
+def test_classify_brace_paths_and_validate_literal_argv(tmp_path: Path) -> None:
+    project = tmp_path / "project {literal}"
+    project.mkdir()
+    bin_dir = _make_fake_bin(tmp_path / "sandbox.{guid}", ["git.exe", "python.exe", "pytest.exe"])
+    env = {"PATH": str(bin_dir), "PATHEXT": ".EXE"}
+    script = project / "logs {literal}.py"
+    script.touch()
+    config = {"project_root": project, "cwd": project, "log_scripts": [script.name]}
+    cases = [
+        ("git status", "git.exe", ("status",)),
+        (f'git -C "{project.as_posix()}" status', "git.exe", ("-C", project.as_posix(), "status")),
+        (f'git -c "safe.directory={project.as_posix()}" status', "git.exe",
+         ("-c", f"safe.directory={project.as_posix()}", "status")),
+        ("pytest 'tests/{literal}/test_a.py'", "pytest.exe", ("tests/{literal}/test_a.py",)),
+        (f'& "{(bin_dir / "python.exe").as_posix()}" -m pytest "tests/{{literal}}/test_a.py"',
+         "python.exe", ("-m", "pytest", "tests/{literal}/test_a.py")),
+        (f'python "{script.name}"', "python.exe", (script.name,)),
+    ]
+    for command, name, args in cases:
+        match = classify_command(command, **config, env=env)
+        assert match is not None, command
+        assert match.argv == (str((bin_dir / name).resolve()), *args)
+        assert validate_decoded_command(match.category, match.argv, **config)
+
+    # Quoting does not authorize flags or paths outside the project.
+    outside = tmp_path / "outside {literal}"
+    outside.mkdir()
+    for command in [
+        f'git -C "{outside.as_posix()}" status',
+        f'git -c "safe.directory={outside.as_posix()}" status',
+        'git diff "--output={literal}.txt"',
+        'python "unconfigured {literal}.py"',
+        'python -c "{literal}"',
+    ]:
+        assert classify_command(command, **config, env=env) is None, command
 
 
 def test_classify_and_validate_git_scoped_safe_directory_and_dir_flags(
