@@ -121,6 +121,10 @@ To monitor a different target project, pass `--project` after Streamlit's `--` s
 python -m streamlit run dashboard.py --server.address 127.0.0.1 -- --project C:\path\to\target-repo
 ```
 
+The sun and moon buttons in the header select Streamlit's native light and OLED-black themes. The light theme retains TokenWise's original palette; the dark theme uses black surfaces, subtle borders, and a brighter teal accent. Appearance can also be changed using Streamlit's main menu. The dashboard refreshes every three seconds. The header shows the current optimization state and hook registration; the toggle updates the state for the next eligible Codex command. Overview totals cover all captured runs and distinguish estimated tool-output savings from unavailable actual model input usage. Mixed estimator histories carry a warning and show bytes in the output comparison chart.
+
+Command history shows the latest 100 captures, newest first. Search command text, filter by category, processing status, exit outcome or estimation method, and sort by time, estimated tokens saved or reduction percentage. Hover over a history row to highlight it, then click anywhere in the row to open its command details in a wide dialog. The selection highlight clears when the dialog closes. Compare original and emitted stdout in equal-height, scrollable text panes, inspect stderr and timing, and copy the exact-output recovery commands. The dialog retains the selected run ID during live refreshes. Close it to return to the filtered history and select another row.
+
 ### 6. Uninstall
 
 ```powershell
