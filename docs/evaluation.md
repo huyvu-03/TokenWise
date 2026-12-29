@@ -116,3 +116,65 @@ Reproduce the evaluations from the TokenWise checkout with the virtual environme
 ```
 
 The last two commands use real model requests. Fixture definitions, frozen prompts and correctness checks are in `benchmarks/fixtures.py`, and the runner is `benchmarks/evaluate.py`. Original local evidence is in the ignored runtime directories `benchmark_results/evaluation-20261228-143141/` (deterministic and primary pairs), `benchmark_results/evaluation-20261228-143357/` (literal Git pair), and `benchmark_results/m5-*` (integration). Each trial saves its JSONL events, stderr, correctness and usage; optimized fixtures retain the raw/emitted output and SQLite record. The benchmark runner now also writes a configuration manifest for new evaluations. Results were recorded before the final minor recovery/checker hardening and loopback-default configuration; the final regression suite passed afterward.
+
+## Expanded command evaluation — 2026-12-29
+
+The results above remain the original MVP baseline. Git log/diff, Cargo test and Go test support was added afterward. The expanded benchmark uses the same tokenizer, model configuration and original three tasks, plus two disposable Git repositories with known commit metadata and code/dependency changes. Cargo and Go were unavailable on this machine, so their output comparisons use deterministic child processes through the actual wrapper and storage pipeline. These fixture measurements provide output-reduction evidence; native Cargo/Go execution and real-model usage for those tools remain unmeasured.
+
+### Deterministic output reduction
+
+| Workload | Raw tokens | Emitted tokens | Reduction | Native / wrapped wall time | Critical retention |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pytest (original) | 1,360 | 155 | 88.6% | 1,525 / 2,165 ms | 2/2 |
+| Git status (original) | 106 | 71 | 33.0% | 338 / 948 ms | 7/7 |
+| Logs (original) | 974 | 106 | 89.1% | 383 / 1,074 ms | 5/5 |
+| Git log with stat | 323 | 298 | 7.7% | 344 / 936 ms | 6/6 |
+| Git diff with lockfile change | 1,097 | 842 | 23.2% | 319 / 1,027 ms | 20/20 |
+| **Real command total** | **3,860** | **1,472** | **61.9%** | | **40/40** |
+| Cargo passing output fixture | 583 | 78 | 86.6% | — | 2/2 |
+| Go verbose passing output fixture | 1,206 | 101 | 91.6% | — | 3/3 |
+| **Test-tool fixture total** | **1,789** | **179** | **90.0%** | | **5/5** |
+
+All successful workload comparisons preserved stderr and exited zero. The original three workloads again achieved 86.4% weighted reduction (2,440 → 332). The new Git workloads saved 19.7% combined (1,420 → 1,140); their conservative filters retain metadata and code hunks, so savings are smaller than for repetitive test/log workloads. The real-command wall-time overhead ranged from 592 to 708 ms (one sample per command). Recovery hints are included in emitted token counts. Across the five successful real commands, bytes fell from 17,307 to 4,671 (73.0%).
+
+Compact and failing cases intentionally achieved zero savings, with raw stdout/stderr retained and exact exit-code parity:
+
+| Workload | Tokens raw → emitted | Exit native → wrapper | Result |
+| --- | ---: | ---: | --- |
+| Git log `--oneline` | 18 → 18 | 0 → 0 | Raw |
+| Git diff `--name-only` | 116 → 116 | 0 → 0 | Raw |
+| Git diff `--stat` (mixed changes) | 191 → 191 | 0 → 0 | Raw |
+| Git log missing ref | 49 → 49 | 128 → 128 | Raw |
+| Cargo compact fixture | 31 → 31 | 0 → 0 | Raw |
+| Cargo failed fixture | 29 → 29 | 1 → 1 | Raw |
+| Go compact fixture | 17 → 17 | 0 → 0 | Raw |
+| Go failed fixture | 24 → 24 | 1 → 1 | Raw |
+
+The 15 deterministic and fixture cases (including all fallbacks) saved 65.3% in aggregate (6,124 → 2,126). This is a synthetic workload mix; use the real-command and fixture subtotals above when comparing coverage. All 49 designated retention checks passed.
+
+### Real model comparison
+
+One fresh native/optimized pair per task ran on Codex CLI 0.175.0, GPT-6.2 Sol (`gpt-6.2-sol`), medium reasoning, Python 3.14.0, Windows workspace-write and invocation-level hook trust. All ten sessions completed successfully. The implementation was the uncommitted expansion on top of `b999abc`.
+
+| Task | Automated correctness native / enabled | Actual input tokens native → enabled | Input reduction | Cached input native → enabled | Wall time native → enabled |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Pytest repair | Pass / Pass | 113,924 → 91,016 | 20.11% | 106,987 → 72,087 | 47.81 → 25.80 s |
+| Git status | Pass / Fail* | 33,106 → 33,128 | −0.07% | 30,310 → 30,318 | 10.89 → 11.76 s |
+| Log diagnosis | Pass / Pass | 34,267 → 33,226 | 3.04% | 30,317 → 30,325 | 11.97 → 12.23 s |
+| Git log | Pass / Pass | 33,487 → 33,477 | 0.03% | 30,340 → 30,348 | 10.18 → 12.24 s |
+| Git diff | Pass / Pass | 34,257 → 34,030 | 0.66% | 30,337 → 30,345 | 13.45 → 13.71 s |
+| **Total** | **5/5 native, 4/5 enabled*** | **249,041 → 224,877** | **9.70%** | **228,291 → 193,423** | **94.30 → 75.74 s** |
+| **New Git pairs only** | **2/2 each** | **67,744 → 67,507** | **0.35%** | **60,677 → 60,693** | **23.63 → 25.95 s** |
+
+\* Manual review confirmed the enabled Git status answer was correct. It reported `modified.txt` with porcelain state ` M` (unstaged modification), but the frozen checker expects the words “unstaged” or “not staged.” The saved automated score remains 4/5 enabled; manually reviewed correctness is 5/5 in each condition. The model chose `git --no-optional-locks status --short --branch --untracked-files=all`, outside the allowlist, and TokenWise captured no command for that trial.
+
+The new Git pairs both used the requested exact command once. The log answers correctly identified both commits, author, 13 changed files and 40 insertions into the migration. Diff answers correctly reported timeout 5 → 30, dependency version 1.2.3 → 1.2.4 and all 14 filenames. Both optimized runs were captured (1,420 → 1,142 estimated tool-output tokens, 19.6%). Across all five enabled trials, five captured commands saved 45.1% estimated tool-output tokens (5,214 → 2,860), including the raw failed pytest run. Total actual model output tokens were 1,029 → 896. Pytest made six native tool calls versus three enabled calls, which accounts for much of the aggregate actual usage difference. One pair per workload is descriptive and does not establish statistical significance or attribute the full 9.70% reduction to filtering. The controlled Git pairs show the incremental effect of the new coverage with identical command counts.
+
+Reproduce with the existing benchmark command and the expanded option:
+
+```powershell
+.\.venv\Scripts\python.exe -m benchmarks.evaluate --expanded --deterministic-only
+.\.venv\Scripts\python.exe -m benchmarks.evaluate --expanded --model gpt-6.2-sol --effort medium --pairs 1
+```
+
+The WindowsApps `pwsh.exe` alias was inaccessible in the outer sandbox, so these runs excluded that directory from the benchmark process PATH only, using installed system Windows PowerShell for deterministic execution. If the alias is inaccessible, run these commands in a disposable PowerShell session after `$env:Path = (($env:Path -split ';') | Where-Object { $_ -notmatch '\\Microsoft\\WindowsApps\\?$' }) -join ';'`. The first live attempt (`evaluation-20261229-093149`) timed out with Windows socket error 10013 because the outer sandbox blocked the model connection; it was stopped and excluded. The authorized network retry preserved each Codex session's workspace-write sandbox and approval policy. Final raw results, byte counts, timings, telemetry and model JSONL are in `benchmark_results/evaluation-20261229-093733/`. A successful deterministic preflight is in `benchmark_results/evaluation-20261229-093116/`. The final regression suite passed 88 tests, with two native-tool tests skipped because Cargo and Go were unavailable.

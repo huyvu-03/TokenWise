@@ -10,13 +10,27 @@ Milestones **M0–M6** are complete, including independent review, real Codex CL
 
 | Measurement | Verified result |
 | --- | ---: |
-| Deterministic estimated output reduction (three supported commands) | **86.3%** (2,440 → 334 tokens) |
+| Deterministic estimated output reduction (original three MVP workloads) | **86.3%** (2,440 → 334 tokens) |
 | Actual model input reduction (three primary paired tasks) | **1.58%** (159,555 → 157,028 tokens) |
 | Real-model task correctness | **3/3 native, 3/3 enabled** |
 | Critical diagnostic retention (deterministic fixtures) | **14/14** |
-| Final regression suite | **75 passed** |
+| Latest regression suite | **88 passed, 2 skipped** |
 
-Each primary task had one paired trial, with an additional controlled Git pair. The wrapper adds measurable startup and processing time. The full results, raw-output coverage, cache metrics and limitations are documented in [evaluation.md](docs/evaluation.md). Estimates do not establish proportional ChatGPT allowance savings.
+Each original primary task had one paired trial, with an additional controlled Git pair. The wrapper adds measurable startup and processing time. The full results, raw-output coverage, cache metrics and limitations are documented in [evaluation.md](docs/evaluation.md). Estimates do not establish proportional ChatGPT allowance savings.
+
+### Expanded evaluation (2026-12-29)
+
+| Measurement | Verified result |
+| --- | ---: |
+| Five real deterministic commands | **61.9%** estimated reduction (3,860 → 1,472 tokens) |
+| New Git log/diff workloads | **19.7%** estimated reduction |
+| Cargo/Go passing output fixtures | **90.0%** estimated reduction (native toolchains unavailable) |
+| Actual model input across five paired tasks | **9.70%** reduction (249,041 → 224,877 tokens) |
+| Actual model input, new Git pairs only | **0.35%** reduction |
+| Critical retention across deterministic and fixture cases | **49/49** |
+| Live task correctness | **5/5 native, 4/5 enabled automated; 5/5 each after manual review** |
+
+The original three workloads retained 86.4% estimated reduction. The aggregate model comparison includes a difference in pytest tool-call count; the new Git pairs each used identical literal commands. The enabled Git status answer passed manual review after the frozen checker rejected its correct porcelain notation. Full evidence and reproduction instructions are in [evaluation.md](docs/evaluation.md#expanded-command-evaluation--2026-12-29).
 
 ## Setup
 
@@ -115,19 +129,22 @@ tokenwise uninstall --project C:\path\to\target-repo
 
 ## Supported command scope
 
-TokenWise intentionally keeps its initial allowlist narrow and validates arguments at both hook and wrapper boundaries:
+TokenWise keeps a conservative allowlist and validates arguments at both hook and wrapper boundaries:
 
 | Category | Supported forms | Filtering behavior |
 | --- | --- | --- |
 | **pytest** | `pytest`, `python -m pytest`, optional `-v` / `-q`, simple test targets (including quoted paths) | Removes recognized passing-test chatter and pure-dot progress lines. Preserves final summary, warnings, skips, xfails, and unexpected lines. Any nonzero exit returns full raw output. |
-| **Git** | `git status`, `git status --short`, with optional project-scoped `-C <path>` and/or `-c safe.directory=<path>` | Removes recognized repetitive Git advice hints and blank formatting lines. Preserves all paths, status distinctions, branch/divergence lines, and warnings. Already-compact output (including `--short`) passes through raw. |
+| **Git** | `git status [--short]`, `git log` (`-n N`, `-N`, `--max-count=N`, `--stat`, `--oneline`, `--name-status`, `--name-only`, `--no-merges`, `--first-parent`), and `git diff` (`--staged`/`--cached`, `--stat`, `--name-status`, `--name-only`); simple refs/paths and optional project-scoped `-C <path>` and/or `-c safe.directory=<path>` | `status` removes repetitive advice. `log` compacts standard commit headers and preserves messages. `diff` removes redundant file labels, retaining all hunks, lockfile changes, blob hashes and metadata. Single-direction stat bars are compacted with `(+)` or `(-)`; mixed bars retain their proportions. Compact status/log/diff forms pass through raw. |
+| **Cargo** | `cargo test` with `--workspace`, `--all-targets`, `--lib`, `--bins`, `--tests`, `--doc`, `--no-fail-fast`, `-q`/`--quiet`, `-p`/`--package`, `--test`, `--bin` and simple test filters | Removes recognized passing-test lines; preserves summaries, ignored tests and diagnostics. |
+| **Go** | `go test` (`-v`, `-count`, `-race`, `-short`, `-timeout`, `-run`, simple package paths including `./...`) | Removes adjacent matching RUN/PASS pairs for silent tests; preserves diagnostic attribution, skipped tests, interleaved output and summaries. |
 | **Logs** | Explicitly configured finite Python scripts (`python <configured_script.py>`) | Collapses consecutive identical `INFO`/`DEBUG` lines in place with `(repeated N times)`. Preserves distinct lines, `WARNING`, `ERROR`, `CRITICAL`, and tracebacks. |
 
-All other commands — including pipelines, redirections, command substitutions, shell metacharacters, environment assignments, `.ps1`/`.cmd`/`.bat` shims, `git diff`, mutating Git commands, unsupported pytest flags, and unconfigured Python scripts — remain completely native.
+All other commands — including pipelines, redirections, command substitutions, shell metacharacters, environment assignments, `.ps1`/`.cmd`/`.bat` shims, mutating Git commands, arbitrary `git -c` keys, `git diff --output`/`--ext-diff`, unsupported test flags, `python -c`, and unconfigured Python scripts — remain completely native.
 
 ## Safety and telemetry notes
 
 - **Single execution & exact exit codes:** Eligible commands execute once with `shell=False` inside Codex's normal sandbox/approval path. Nonzero exits always emit raw stdout/stderr verbatim and propagate the exact child exit code.
+- **Command semantics:** Git configuration, repository-defined diff drivers, Cargo build scripts and Go test code retain their native behavior under the existing sandbox. TokenWise never adds `safe.directory` overrides or test flags. Unsupported shell syntax and options run natively.
 - **Raw-first recovery & safe fallback:** Complete `stdout.raw` and `stderr.raw` files are published before any compact output is emitted. Filter, token-estimation, storage, or SQLite failures fall back cleanly to raw output without re-running the child command.
 - **Local-only runtime artifacts:** Runtime state (`state.json`), SQLite telemetry (`stats.sqlite3`), and saved outputs (`outputs/<run_id>/`) stay local inside `.tokenwise/` (ignored by Git). The dashboard binds to `127.0.0.1` and renders command outputs as plain text.
 - **Estimated vs. actual token savings:** TokenWise reports local estimated tool-output token reductions (`tiktoken:o200k_base` when installed, or `rough_bytes_div4` fallback), calculated including recovery hints and stderr. Actual model input token usage is reported separately during paired evaluation and labeled unavailable in local hook telemetry.
@@ -137,6 +154,8 @@ All other commands — including pipelines, redirections, command substitutions,
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+
+Integration tests exercise real Git and the hook/runner/storage pipeline with deterministic Cargo and Go child fixtures. Native Cargo and Go integration tests run when the corresponding installed executables are available; they use dependency-free projects and offline settings. The expanded evaluation includes real Git log/diff trials and Cargo/Go output fixtures. Native Cargo/Go and their live model-usage measurements remain pending.
 
 ## Demo
 
