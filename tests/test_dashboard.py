@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -17,6 +18,24 @@ from tokenwise.hook import encode_payload
 from tokenwise.storage import get_data_dir, get_db_path, read_enabled_state
 
 DASHBOARD_FILE = str(Path(__file__).resolve().parent.parent / "dashboard.py")
+
+
+def history_components(at: AppTest) -> list:
+    return [element for element in at.get("bidi_component") if element.key == "history_table"]
+
+
+def history_payload(at: AppTest) -> dict:
+    return json.loads(history_components(at)[0].proto.json)
+
+
+def history_ids(at: AppTest) -> list[str]:
+    return [row["Run ID"] for row in history_payload(at)["rows"]]
+
+
+def select_history_row(at: AppTest, row: int) -> AppTest:
+    """Seed the component's transient run-ID selection."""
+    at.session_state["history_table"] = {"selected": history_ids(at)[row]}
+    return at.run()
 
 
 class _BytesStream:
@@ -111,11 +130,13 @@ def test_dashboard_displays_recorded_runs_and_renders_plain_text_outputs(
     assert not at.exception
     assert at.metric[0].value == "1"
     assert int(at.metric[1].value.replace(",", "")) > 0
-    assert len(at.dataframe) == 1
-    assert len(at.dataframe[0].value) == 1
+    assert len(history_components(at)) == 1
+    assert len(history_ids(at)) == 1
 
+    select_history_row(at, 0)
+    assert not at.exception
     # Raw & optimized outputs are rendered via st.code (plain text, not HTML)
-    assert not at.html
+    assert all(element.value.strip().startswith('<style>') and '<script' not in element.value for element in at.html)
     code_blocks = [c.value for c in at.code]
     assert any("<script>alert(1)</script>" in c for c in code_blocks)
     assert any("(repeated 25 times)" in c for c in code_blocks)
@@ -144,3 +165,91 @@ def test_dashboard_handles_sqlite_unavailability_gracefully(
         snap = dashboard_data.load_dashboard_snapshot(project)
         assert snap.db_status == "unavailable"
         assert "database is locked" in (snap.db_error or "")
+
+def test_dashboard_history_controls_and_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+    from tokenwise.storage import RunRecord, SummaryStats
+
+    project = tmp_path / "history"
+    project.mkdir()
+    install_project(project)
+    data = get_data_dir(project)
+    base = RunRecord(
+        run_id="first", timestamp="2026-12-29T10:00:00+00:00",
+        session_id=None, tool_use_id=None, command="git status",
+        category="git", status="optimized", exit_code=0,
+        stdout_raw_path="", stderr_raw_path="", stdout_optimized_path="",
+        input_bytes=400, output_bytes=40, input_tokens=100, output_tokens=10,
+        saved_tokens=90, estimator="rough_bytes_div4", command_duration_ms=10,
+        optimization_duration_ms=2,
+    )
+    failed = replace(base, run_id="second", timestamp="2026-12-29T11:00:00+00:00",
+                     command="python -m pytest", category="pytest", status="fallback_nonzero",
+                     exit_code=7, saved_tokens=0, output_tokens=100, estimator="tiktoken:o200k_base")
+    third = replace(base, run_id="third", timestamp="2026-12-29T12:00:00+00:00",
+                    command="git log", input_tokens=200, output_tokens=80, saved_tokens=120)
+    snapshot = replace(
+        dashboard_data.load_dashboard_snapshot(project), db_status="ok",
+        runs=(third, failed, base),
+        stats=SummaryStats(3, 2, 0, 1, 1200, 480, 400, 190, 210, 52.5, 2,
+                           third.timestamp, ("rough_bytes_div4", "tiktoken:o200k_base")),
+    )
+    monkeypatch.setattr(dashboard_data, "load_dashboard_snapshot", lambda *a, **kw: snapshot)
+    long_output = "INFO heartbeat\n" * 2000
+    monkeypatch.setattr(dashboard_data, "load_run_output_texts", lambda *a: {
+        "raw_stdout": long_output, "optimized_stdout": "INFO heartbeat (repeated 2000 times)",
+        "raw_stderr": "", "error": None,
+    })
+    monkeypatch.setattr(sys, "argv", ["dashboard.py", "--project", str(project)])
+    at = AppTest.from_file(DASHBOARD_FILE, default_timeout=15).run()
+    assert not at.exception
+    assert history_ids(at) == ["third", "second", "first"]
+    assert not at.code
+    assert not any(w.key == "selected_run_id" for w in at.selectbox)
+    select_history_row(at, 2)
+    assert not at.exception
+    assert at.session_state["inspected_run"].run_id == "first"
+    assert history_payload(at)["selected"] == "first"
+    assert any(c.value.rstrip() == long_output.rstrip() for c in at.code)
+    assert any(c.value == "tokenwise show first" for c in at.code)
+    at.button(key="close_command_details").click().run()
+    assert "inspected_run" not in at.session_state
+    assert history_payload(at)["selected"] is None
+    at.selectbox(key="history_sort").set_value("Tokens saved (high to low)").run()
+    assert history_ids(at) == ["third", "first", "second"]
+    assert history_payload(at)["selected"] is None
+    at.selectbox(key="history_sort").set_value("Reduction (high to low)").run()
+    assert history_ids(at) == ["first", "third", "second"]
+    at.text_input(key="history_search").set_value("GIT").run()
+    at.multiselect(key="history_category").set_value(["git"]).run()
+    at.multiselect(key="history_status").set_value(["optimized"]).run()
+    at.multiselect(key="history_method").set_value(["rough_bytes_div4"]).run()
+    at.run()
+    assert history_ids(at) == ["first", "third"]
+    select_history_row(at, 1)
+    assert at.session_state["inspected_run"].run_id == "third"
+    assert history_payload(at)["selected"] == "third"
+    # A new record changes row positions during a refresh. The open dialog
+    # keeps the original run record even when it leaves the recent window.
+    newer = replace(base, run_id="new", timestamp="2026-12-29T13:00:00+00:00")
+    snapshot = replace(snapshot, runs=(newer, failed, base))
+    at.run()
+    assert at.session_state["inspected_run"].run_id == "third"
+    assert any(c.value == "git log" for c in at.code)
+    at.button(key="close_command_details").click().run()
+    assert "inspected_run" not in at.session_state
+    assert history_payload(at)["selected"] is None
+    select_history_row(at, 0)
+    assert at.session_state["inspected_run"].run_id == "new"
+    at.button(key="close_command_details").click().run()
+    select_history_row(at, 0)
+    assert at.session_state["inspected_run"].run_id == "new"
+    at.button(key="close_command_details").click().run()
+    assert at.text_input(key="history_search").value == "GIT"
+    at.selectbox(key="history_exit").set_value("Nonzero exit").run()
+    assert not history_components(at)
+    assert any("No matching commands" in notice.value for notice in at.info)
+    at.selectbox(key="history_exit").set_value("All").run()
+    assert not at.exception
