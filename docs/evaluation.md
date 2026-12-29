@@ -178,3 +178,25 @@ Reproduce with the existing benchmark command and the expanded option:
 ```
 
 The WindowsApps `pwsh.exe` alias was inaccessible in the outer sandbox, so these runs excluded that directory from the benchmark process PATH only, using installed system Windows PowerShell for deterministic execution. If the alias is inaccessible, run these commands in a disposable PowerShell session after `$env:Path = (($env:Path -split ';') | Where-Object { $_ -notmatch '\\Microsoft\\WindowsApps\\?$' }) -join ';'`. The first live attempt (`evaluation-20261229-093149`) timed out with Windows socket error 10013 because the outer sandbox blocked the model connection; it was stopped and excluded. The authorized network retry preserved each Codex session's workspace-write sandbox and approval policy. Final raw results, byte counts, timings, telemetry and model JSONL are in `benchmark_results/evaluation-20261229-093733/`. A successful deterministic preflight is in `benchmark_results/evaluation-20261229-093116/`. The final regression suite passed 88 tests, with two native-tool tests skipped because Cargo and Go were unavailable.
+
+## MXC compatibility verification — 2026-12-29
+
+The default MXC temporary directory contains braces (`sandbox.{GUID}`). Before the fix, six tests failed because quoted arguments containing braces were rejected and a resolved executable containing braces could be accepted by the hook but rejected by the wrapper. The fixed validator distinguishes quoted shell text from literal argv and applies the wrapper's validation before rewriting. The full suite passed **100 tests, 2 skipped** in 20.11 seconds using `.venv\Scripts\python.exe -m pytest -v` with the default MXC temporary directory. The two skips are the unavailable native Cargo/Go tools.
+
+Live command tests used the existing authorized Codex session under MXC, with normal hook trust and permissions. TokenWise was enabled throughout. No workspace-local temporary-directory workaround was used for pytest.
+
+| Live command | Exit | Status | Estimated raw → emitted tokens | Run ID |
+| --- | ---: | --- | ---: | --- |
+| Full regression suite | 0 | Optimized | 2,905 → 101 | `20261229T043550Z_1ab8e499d0d2` |
+| pytest quoted brace-path success | 0 | Optimized | 1,539 → 159 | `20261229T043621Z_0133a5c85e48` |
+| pytest quoted brace-path failure | 7 | Raw fallback | 145 → 145 | `20261229T043627Z_aaa1b0a0ec6c` |
+| Git status with quoted `-C` brace path | 0 | Optimized | 102 → 63 | `20261229T043632Z_2476946ddc33` |
+| Existing `git log -6 --stat` | 0 | Optimized | 775 → 679 | `20261229T043642Z_6a6167a6ca92` |
+
+All five saved raw and emitted streams were recovered byte-for-byte using the CLI. The failed pytest output retained the exit diagnostic and exact exit code 7. Git status matched the native command's raw streams and preserved staged, modified and untracked file states. An unsupported `python -c` probe ran natively without a telemetry record. The Streamlit UI test rendered all five records, and a headless loopback Streamlit server showed 16 total captured commands and both output views for the brace-path runs. No server-side exceptions were observed. Local fixtures and server logs are in `benchmark_results/mxc-path-fix-{literal}/`.
+
+These are compatibility checks. All five new records used `rough_bytes_div4` because MXC's isolated temp directory lacked the tokenizer cache. Table values are estimated output tokens using that fallback; actual model input usage was not measured in this verification. The prior paired evaluation remains the baseline. Token estimation and caching code and configuration are unchanged.
+
+### Persistent tokenizer follow-up
+
+After one-time installation preparation, separate MXC commands used `tiktoken:o200k_base` (tiktoken 0.14.0) from the project-local cache: passing pytest 1,868 → 159 estimated tokens, scoped Git status 106 → 72, and failed pytest 154 → 154 with exit code 7. The expanded deterministic benchmark (`evaluation-20261229-115714`) completed all 15 cases with the same estimator, 6,124 → 2,127 estimated tokens, including zero-savings cases. All required retention checks passed. The initial attempt hit the WindowsApps PowerShell alias; the successful retry excluded WindowsApps entries from the benchmark process PATH only. The benchmark now requires a prepared tokenizer, records its version and hash, and rejects mixed-estimator aggregates. These checks measure output estimates, with no new paid model trials. Full MXC regression suite: 102 passed, 2 skipped.

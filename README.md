@@ -4,7 +4,7 @@ TokenWise is a lightweight, toggleable context-optimization middleware for Codex
 
 ## Current status
 
-Milestones **M0–M6** are complete, including independent review, real Codex CLI integration, live dashboard verification and paired end-to-end evaluation. The tested environment is Codex CLI 0.175.0, Python 3.14.0 and Streamlit 1.69.0 on Windows.
+Milestones **M0–M6** are complete, including independent review, real Codex CLI integration, live dashboard verification and paired end-to-end evaluation. The tested environment is Codex CLI 0.175.0, Python 3.14.0 and Streamlit 1.69.0 on Windows. The subsequent path-compatibility update also passes the full suite and live command integration under Codex's MXC sandbox.
 
 ## Evaluation results
 
@@ -14,7 +14,7 @@ Milestones **M0–M6** are complete, including independent review, real Codex CL
 | Actual model input reduction (three primary paired tasks) | **1.58%** (159,555 → 157,028 tokens) |
 | Real-model task correctness | **3/3 native, 3/3 enabled** |
 | Critical diagnostic retention (deterministic fixtures) | **14/14** |
-| Latest regression suite | **88 passed, 2 skipped** |
+| Latest regression suite (MXC default temp directory) | **102 passed, 2 skipped** |
 
 Each original primary task had one paired trial, with an additional controlled Git pair. The wrapper adds measurable startup and processing time. The full results, raw-output coverage, cache metrics and limitations are documented in [evaluation.md](docs/evaluation.md). Estimates do not establish proportional ChatGPT allowance savings.
 
@@ -39,11 +39,13 @@ TokenWise's core middleware (`hook`, `runner`, `cli`, `filters`, `storage`, `met
 ```powershell
 # Activate or use your project virtual environment (Python 3.11+)
 .\.venv\Scripts\python.exe -m pip install -e ".[dashboard,tokenizer,dev]"
-# Optional: prewarm the token encoding cache once during setup.
-.\.venv\Scripts\python.exe -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+# Optional: prepare the persistent project tokenizer during installation.
+.\.venv\Scripts\python.exe -m tokenwise install --prepare-tokenizer
 ```
 
 You can also run TokenWise directly from a checkout without editable installation by invoking `.\.venv\Scripts\python.exe -m tokenwise ...` from the repository root (installed hooks point to absolute interpreter and script paths).
+
+Run `tokenwise install --prepare-tokenizer` from a normal terminal outside Codex's sandbox when accurate token estimation is desired. This idempotent installation option prepares a checksum-verified vocabulary and encoding metadata in `.tokenwise/tokenizer-cache/`, using a process-local `TIKTOKEN_CACHE_DIR`. It may download the vocabulary once during setup. Command execution loads the verified local data directly and never invokes the network-capable tokenizer loader. If the package, cache, or matching metadata is unavailable, TokenWise uses the existing byte-based estimate. Repeat preparation after upgrading tiktoken. `tokenwise status` reports the available estimator; the dashboard displays the actual method per record and warns when historical estimates use mixed methods.
 
 Once installed, activate the virtual environment and use the shorter `tokenwise` command in place of `python -m tokenwise` (for example, `tokenwise install`, `tokenwise enable`, `tokenwise status`, and `tokenwise disable`).
 
@@ -141,13 +143,15 @@ TokenWise keeps a conservative allowlist and validates arguments at both hook an
 
 All other commands — including pipelines, redirections, command substitutions, shell metacharacters, environment assignments, `.ps1`/`.cmd`/`.bat` shims, mutating Git commands, arbitrary `git -c` keys, `git diff --output`/`--ext-diff`, unsupported test flags, `python -c`, and unconfigured Python scripts — remain completely native.
 
+Quote literal paths containing braces, for example `python -m pytest -v 'tests/sandbox.{guid}/test_app.py'` or `git -C 'project {literal}' status`. TokenWise also supports native executables resolved from brace-containing directories on `PATH`, including MXC's temporary directory structure. Unquoted braces, PowerShell script blocks, and interpolation are rejected from rewriting. The hook checks the same resolved-argument allowlist as the wrapper before emitting a rewrite.
+
 ## Safety and telemetry notes
 
 - **Single execution & exact exit codes:** Eligible commands execute once with `shell=False` inside Codex's normal sandbox/approval path. Nonzero exits always emit raw stdout/stderr verbatim and propagate the exact child exit code.
 - **Command semantics:** Git configuration, repository-defined diff drivers, Cargo build scripts and Go test code retain their native behavior under the existing sandbox. TokenWise never adds `safe.directory` overrides or test flags. Unsupported shell syntax and options run natively.
 - **Raw-first recovery & safe fallback:** Complete `stdout.raw` and `stderr.raw` files are published before any compact output is emitted. Filter, token-estimation, storage, or SQLite failures fall back cleanly to raw output without re-running the child command.
 - **Local-only runtime artifacts:** Runtime state (`state.json`), SQLite telemetry (`stats.sqlite3`), and saved outputs (`outputs/<run_id>/`) stay local inside `.tokenwise/` (ignored by Git). The dashboard binds to `127.0.0.1` and renders command outputs as plain text.
-- **Estimated vs. actual token savings:** TokenWise reports local estimated tool-output token reductions (`tiktoken:o200k_base` when installed, or `rough_bytes_div4` fallback), calculated including recovery hints and stderr. Actual model input token usage is reported separately during paired evaluation and labeled unavailable in local hook telemetry.
+- **Estimated vs. actual token savings:** TokenWise reports local estimated tool-output token reductions (`tiktoken:o200k_base` when prepared, or `rough_bytes_div4` fallback), calculated including recovery hints and stderr. Actual model input token usage is reported separately during paired evaluation and labeled unavailable in local hook telemetry. Formal benchmarks require the prepared vocabulary, copy it into each fixture and stop on an estimator mismatch.
 
 ## Running unit tests
 
