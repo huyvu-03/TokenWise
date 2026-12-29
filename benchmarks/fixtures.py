@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tokenwise.metrics import tokenizer_cache_dir
+from tokenwise.storage import get_data_dir
+
+
+def copy_benchmark_tokenizer(root: Path) -> None:
+    """Use the prepared checkout vocabulary for every benchmark fixture."""
+    source = tokenizer_cache_dir(get_data_dir(Path.cwd()))
+    shutil.copytree(source, tokenizer_cache_dir(get_data_dir(root)), dirs_exist_ok=True)
 
 
 PROMPTS = {

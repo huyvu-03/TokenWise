@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tokenwise.cli import install_project
+from benchmarks.fixtures import copy_benchmark_tokenizer
 from tokenwise.hook import encode_payload
 from tokenwise.runner import run_wrapped_command
 from tokenwise.storage import get_data_dir, list_runs, read_run_streams
@@ -39,6 +40,7 @@ def compare_test_tool_outputs(base: Path) -> dict:
         root = base / name
         root.mkdir()
         install_project(root)
+        copy_benchmark_tokenizer(root)
         tool = category.split("_")[0]
         exe = root / (tool + ".exe")
         exe.touch()

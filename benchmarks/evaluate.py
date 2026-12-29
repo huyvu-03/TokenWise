@@ -23,7 +23,9 @@ import time
 from pathlib import Path
 
 from benchmarks.fixtures import (COMMANDS, PROMPTS, STRICT_GIT_PROMPT, EXPANDED_COMMANDS,
-                                 EXPANDED_PROMPTS, EXPANDED_RETENTION, check_result, create_fixture)
+                                 EXPANDED_PROMPTS, EXPANDED_RETENTION, check_result, create_fixture, copy_benchmark_tokenizer)
+from tokenwise.metrics import TIKTOKEN_ENCODING, _ENCODING_SHA256, estimate_tokens_from_bytes, tokenizer_cache_dir
+from importlib.metadata import version
 from tokenwise.cli import install_project
 from tokenwise.hook import evaluate_hook_request
 from tokenwise.storage import get_data_dir, list_runs, read_run_streams, write_enabled_state
@@ -129,6 +131,7 @@ def deterministic_comparison(base: Path, task: str, *, command: str | None = Non
         # model's repair. The real task still starts with the deliberate bug.
         (root / "app.py").write_text("def clamp_counter(value):\n    return max(0, value)\n", encoding="utf-8")
     install_project(root, log_scripts=["scripts/demo_logs.py"] if task == "logs" else None)
+    copy_benchmark_tokenizer(root)
     write_enabled_state(get_data_dir(root), True)
     env = project_env(root)
     shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -176,6 +179,7 @@ def codex_trial(base: Path, task: str, condition: str, pair: int, model: str, ef
             "--sandbox", "workspace-write", "-c", project_trust(root), "-C", str(root)]
     if condition == "optimized":
         install_project(root, log_scripts=["scripts/demo_logs.py"] if task == "logs" else None)
+        copy_benchmark_tokenizer(root)
         write_enabled_state(get_data_dir(root), True)
         args.extend(["-c", discover_trust(root, base / "discovery-home", env)])
     prompt = prompt or {**PROMPTS, **EXPANDED_PROMPTS}[task]
@@ -226,12 +230,19 @@ def main() -> None:
     parser.add_argument("--strict-git-pair", action="store_true", help="Run a controlled Git-only pair using literal git status")
     parser.add_argument("--expanded", action="store_true", help="Include Git log/diff trials and test-tool output fixtures")
     args = parser.parse_args()
+    expected_estimator = f"tiktoken:{TIKTOKEN_ENCODING}"
+    if estimate_tokens_from_bytes(b"benchmark preflight", cache_dir=tokenizer_cache_dir(get_data_dir(Path.cwd())))[1] != expected_estimator:
+        raise SystemExit("Prepare the project tokenizer first: tokenwise install --prepare-tokenizer")
+    def check_estimators(rows):
+        if any(row["estimator"] != expected_estimator for row in rows):
+            raise SystemExit("Estimator mismatch: saved results must not be aggregated as a comparable benchmark.")
     base = Path("benchmark_results").resolve() / time.strftime("evaluation-%Y%m%d-%H%M%S")
     base.mkdir(parents=True, exist_ok=False)
     cli_version = subprocess.run(["codex", "--version"], capture_output=True, text=True, check=True).stdout.strip()
     write_json(base / "manifest.json", {"codex": cli_version, "python": platform.python_version(),
                                         "model": args.model, "effort": args.effort, "sandbox": "workspace-write",
                                         "approval_policy": "never", "prompts": PROMPTS,
+                                        "estimator": expected_estimator, "tiktoken_version": version("tiktoken"), "vocabulary_sha256": _ENCODING_SHA256,
                                         "strict_git_prompt": STRICT_GIT_PROMPT, "pairs": args.pairs,
                                         "expanded": args.expanded, "expanded_prompts": EXPANDED_PROMPTS if args.expanded else {}})
     print("Results directory:", base, flush=True)
@@ -240,6 +251,7 @@ def main() -> None:
         for condition in ("native", "optimized"):
             trials.append(codex_trial(base, "git", condition, 1, args.model, args.effort, prompt=STRICT_GIT_PROMPT))
             write_json(base / "trials.json", trials)
+            check_estimators(trials[-1]["captured_runs"])
         return
     direct = []
     tasks = {**COMMANDS, **EXPANDED_COMMANDS} if args.expanded else COMMANDS
@@ -248,6 +260,7 @@ def main() -> None:
         direct.append(row)
         print(f"Direct {task}: {row['raw_tokens']} -> {row['emitted_tokens']} ({row['estimator']}), retention={all(row['critical_retention'].values())}", flush=True)
     write_json(base / "deterministic.json", direct)
+    check_estimators(direct)
     if args.expanded:
         from benchmarks.test_tool_outputs import compare_test_tool_outputs
 
@@ -262,7 +275,10 @@ def main() -> None:
             edge_cases.append(row)
             print(f"Direct {label}: {row['raw_tokens']} -> {row['emitted_tokens']}, exit={row['exit_codes']}", flush=True)
         write_json(base / "expanded-edge-cases.json", edge_cases)
-        write_json(base / "test-tool-fixtures.json", compare_test_tool_outputs(base))
+        check_estimators(edge_cases)
+        fixture_results = compare_test_tool_outputs(base)
+        write_json(base / "test-tool-fixtures.json", fixture_results)
+        check_estimators(fixture_results["results"])
     trials = []
     if not args.deterministic_only:
         for pair in range(1, args.pairs + 1):
@@ -271,6 +287,7 @@ def main() -> None:
                 for condition in order:
                     trials.append(codex_trial(base, task, condition, pair, args.model, args.effort))
                     write_json(base / "trials.json", trials)
+                    check_estimators(trials[-1]["captured_runs"])
     print("Completed:", base, flush=True)
 
 
