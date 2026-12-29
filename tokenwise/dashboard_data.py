@@ -154,6 +154,7 @@ def build_activity_rows(runs: Sequence[RunRecord]) -> list[dict[str, Any]]:
                 "Category": run.category,
                 "Command": run.command,
                 "Status": run.status,
+                "Estimator": run.estimator,
                 "Exit": run.exit_code,
                 "Input tokens": run.input_tokens,
                 "Output tokens": run.output_tokens,

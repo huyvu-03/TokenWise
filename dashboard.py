@@ -123,6 +123,8 @@ def live_dashboard_section() -> None:
 
     stats = snapshot.stats
     estimators_label = ", ".join(stats.estimators) if stats.estimators else "unknown"
+    if len(stats.estimators) > 1:
+        st.warning("Historical runs use mixed estimation methods. Compare savings within the same estimator.")
 
     with st.container(horizontal=True):
         st.metric(
