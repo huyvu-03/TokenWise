@@ -22,7 +22,8 @@ import threading
 import time
 from pathlib import Path
 
-from benchmarks.fixtures import COMMANDS, PROMPTS, STRICT_GIT_PROMPT, check_result, create_fixture
+from benchmarks.fixtures import (COMMANDS, PROMPTS, STRICT_GIT_PROMPT, EXPANDED_COMMANDS,
+                                 EXPANDED_PROMPTS, EXPANDED_RETENTION, check_result, create_fixture)
 from tokenwise.cli import install_project
 from tokenwise.hook import evaluate_hook_request
 from tokenwise.storage import get_data_dir, list_runs, read_run_streams, write_enabled_state
@@ -119,8 +120,9 @@ def capture_runs(root: Path) -> list[dict]:
     ]
 
 
-def deterministic_comparison(base: Path, task: str) -> dict:
-    root = base / f"direct-{task}"
+def deterministic_comparison(base: Path, task: str, *, command: str | None = None, label: str | None = None) -> dict:
+    label = label or task
+    root = base / f"direct-{label}"
     create_fixture(root, task)
     if task == "pytest":
         # A successful verbose suite measures the filter independently of the
@@ -131,7 +133,7 @@ def deterministic_comparison(base: Path, task: str) -> dict:
     env = project_env(root)
     shell = shutil.which("pwsh") or shutil.which("powershell")
     assert shell is not None
-    original = COMMANDS[task]
+    original = command or {**COMMANDS, **EXPANDED_COMMANDS}[task]
     event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(root), "tool_input": {"command": original}}
     response = evaluate_hook_request(json.dumps(event), project_root=root, env=env)
     if response is None:
@@ -139,13 +141,13 @@ def deterministic_comparison(base: Path, task: str) -> dict:
     rewrite = response["hookSpecificOutput"]["updatedInput"]["command"]
     durations = {}
     exits = {}
-    for condition, command in [("native", original), ("optimized", rewrite)]:
+    for condition, command in [("native", original + "; exit $LASTEXITCODE"), ("optimized", rewrite)]:
         start = time.perf_counter()
         result = subprocess.run([shell, "-NoProfile", "-Command", command], cwd=root, env=env, capture_output=True, timeout=60)
         durations[condition] = round((time.perf_counter() - start) * 1000, 1)
         exits[condition] = result.returncode
-        (base / f"direct-{task}-{condition}.stdout").write_bytes(result.stdout)
-        (base / f"direct-{task}-{condition}.stderr").write_bytes(result.stderr)
+        (base / f"direct-{label}-{condition}.stdout").write_bytes(result.stdout)
+        (base / f"direct-{label}-{condition}.stderr").write_bytes(result.stderr)
     records = capture_runs(root)
     if len(records) != 1:
         raise RuntimeError(f"Expected one wrapped run for {task}, got {len(records)}")
@@ -156,10 +158,12 @@ def deterministic_comparison(base: Path, task: str) -> dict:
         "pytest": [b"62 passed", b"counter compatibility mode"],
         "git": [b"On branch main", b"staged.txt", b"modified.txt", b"new file.txt", b"Changes to be committed", b"Changes not staged for commit", b"Untracked files"],
         "logs": [b"WARNING task queue growing", b"DB_CONN_TIMEOUT", b"storage.db:5432", b"Traceback", b"TimeoutError: database connection timed out"],
-    }[task]
+        **EXPANDED_RETENTION,
+    }[task] if label == task else []
     retention = {line.decode(): line in raw and line in emitted for line in required}
-    return {**record, "task": task, "wall_ms": durations, "exit_codes": exits,
-            "critical_retention": retention, "stderr_identical": raw_err == emitted_err}
+    return {**record, "task": label, "wall_ms": durations, "exit_codes": exits,
+            "critical_retention": retention, "stderr_identical": raw_err == emitted_err,
+            "raw_passthrough": raw == emitted}
 
 
 def codex_trial(base: Path, task: str, condition: str, pair: int, model: str, effort: str, *, prompt: str | None = None) -> dict:
@@ -174,7 +178,7 @@ def codex_trial(base: Path, task: str, condition: str, pair: int, model: str, ef
         install_project(root, log_scripts=["scripts/demo_logs.py"] if task == "logs" else None)
         write_enabled_state(get_data_dir(root), True)
         args.extend(["-c", discover_trust(root, base / "discovery-home", env)])
-    prompt = prompt or PROMPTS[task]
+    prompt = prompt or {**PROMPTS, **EXPANDED_PROMPTS}[task]
     args.append(prompt)
     print(f"Starting {label} ({model}, {effort})", flush=True)
     start = time.perf_counter()
@@ -220,6 +224,7 @@ def main() -> None:
     parser.add_argument("--pairs", type=int, default=1)
     parser.add_argument("--deterministic-only", action="store_true")
     parser.add_argument("--strict-git-pair", action="store_true", help="Run a controlled Git-only pair using literal git status")
+    parser.add_argument("--expanded", action="store_true", help="Include Git log/diff trials and test-tool output fixtures")
     args = parser.parse_args()
     base = Path("benchmark_results").resolve() / time.strftime("evaluation-%Y%m%d-%H%M%S")
     base.mkdir(parents=True, exist_ok=False)
@@ -227,7 +232,8 @@ def main() -> None:
     write_json(base / "manifest.json", {"codex": cli_version, "python": platform.python_version(),
                                         "model": args.model, "effort": args.effort, "sandbox": "workspace-write",
                                         "approval_policy": "never", "prompts": PROMPTS,
-                                        "strict_git_prompt": STRICT_GIT_PROMPT, "pairs": args.pairs})
+                                        "strict_git_prompt": STRICT_GIT_PROMPT, "pairs": args.pairs,
+                                        "expanded": args.expanded, "expanded_prompts": EXPANDED_PROMPTS if args.expanded else {}})
     print("Results directory:", base, flush=True)
     if args.strict_git_pair:
         trials = []
@@ -236,16 +242,32 @@ def main() -> None:
             write_json(base / "trials.json", trials)
         return
     direct = []
-    for task in COMMANDS:
+    tasks = {**COMMANDS, **EXPANDED_COMMANDS} if args.expanded else COMMANDS
+    for task in tasks:
         row = deterministic_comparison(base, task)
         direct.append(row)
         print(f"Direct {task}: {row['raw_tokens']} -> {row['emitted_tokens']} ({row['estimator']}), retention={all(row['critical_retention'].values())}", flush=True)
     write_json(base / "deterministic.json", direct)
+    if args.expanded:
+        from benchmarks.test_tool_outputs import compare_test_tool_outputs
+
+        edge_cases = []
+        for task, command, label in [
+            ("git_log", "git log --oneline", "git_log_compact"),
+            ("git_diff", "git diff --name-only", "git_diff_compact"),
+            ("git_diff", "git diff --stat", "git_diff_stat"),
+            ("git_log", "git log missing-tokenwise-ref", "git_log_failure"),
+        ]:
+            row = deterministic_comparison(base, task, command=command, label=label)
+            edge_cases.append(row)
+            print(f"Direct {label}: {row['raw_tokens']} -> {row['emitted_tokens']}, exit={row['exit_codes']}", flush=True)
+        write_json(base / "expanded-edge-cases.json", edge_cases)
+        write_json(base / "test-tool-fixtures.json", compare_test_tool_outputs(base))
     trials = []
     if not args.deterministic_only:
         for pair in range(1, args.pairs + 1):
             order = ("native", "optimized") if pair % 2 else ("optimized", "native")
-            for task in COMMANDS:
+            for task in tasks:
                 for condition in order:
                     trials.append(codex_trial(base, task, condition, pair, args.model, args.effort))
                     write_json(base / "trials.json", trials)

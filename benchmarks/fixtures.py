@@ -38,6 +38,32 @@ COMMANDS = {
     "logs": "python scripts/demo_logs.py",
 }
 
+EXPANDED_COMMANDS = {
+    "git_log": "git log -2 --stat",
+    "git_diff": "git diff",
+}
+
+EXPANDED_PROMPTS = {
+    "git_log": (
+        "Execute exactly git log -2 --stat once, with no additional shell commands. "
+        "Report both commit subjects, their author, the number of files changed in the latest commit, "
+        "and the filename and change direction for the database migration. Do not modify anything."
+    ),
+    "git_diff": (
+        "Execute exactly git diff once, with no additional shell commands. Report the old and new "
+        "database timeout values, the old and new example-db package versions in package-lock.json, "
+        "and the names of all changed files. Do not modify anything."
+    ),
+}
+
+DIFF_PATHS = [f"module_{i:02d}_configuration_with_long_filename.py" for i in range(12)]
+DIFF_PATHS += ["database_settings.py", "package-lock.json"]
+
+EXPANDED_RETENTION = {
+    "git_log": [b"Fixture baseline", b"Add database migration", b"TokenWise benchmark", b"13 files changed", b"database_migration.sql", b"520 insertions(+)"],
+    "git_diff": [b"-DB_TIMEOUT = 5", b"+DB_TIMEOUT = 30", b'-  "example-db": "1.2.3"', b'+  "example-db": "1.2.4"', b"@@", b"index "] + [p.encode() for p in DIFF_PATHS],
+}
+
 
 def _git(root: Path, *args: str) -> str:
     env = os.environ.copy()
@@ -89,9 +115,24 @@ def create_fixture(root: Path, task: str) -> None:
             "print('TimeoutError: database connection timed out')\n",
             encoding="utf-8",
         )
+    if task == "git_diff":
+        for path in DIFF_PATHS[:-2]:
+            (root / path).write_text("ENABLED = False\n", encoding="utf-8")
+        (root / "database_settings.py").write_text("DB_TIMEOUT = 5\n", encoding="utf-8")
+        (root / "package-lock.json").write_text('{\n  "example-db": "1.2.3"\n}\n', encoding="utf-8")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", ".")
     _git(root, "-c", "user.name=TokenWise benchmark", "-c", "user.email=benchmark@example.invalid", "commit", "-qm", "Fixture baseline")
+    if task == "git_log":
+        for path in [f"module_{i:02d}.txt" for i in range(12)] + ["database_migration.sql"]:
+            (root / path).write_text("\n".join(f"-- migration step {i:02d}" for i in range(40)) + "\n", encoding="utf-8")
+        _git(root, "add", ".")
+        _git(root, "-c", "user.name=TokenWise benchmark", "-c", "user.email=benchmark@example.invalid", "commit", "-qm", "Add database migration")
+    if task == "git_diff":
+        for path in DIFF_PATHS[:-2]:
+            (root / path).write_text("ENABLED = True\n", encoding="utf-8")
+        (root / "database_settings.py").write_text("DB_TIMEOUT = 30\n", encoding="utf-8")
+        (root / "package-lock.json").write_text('{\n  "example-db": "1.2.4"\n}\n', encoding="utf-8")
     if task in {"git", "smoke"}:
         (root / "staged.txt").write_text("staged change\n", encoding="utf-8")
         _git(root, "add", "staged.txt")
@@ -120,6 +161,16 @@ def check_result(root: Path, task: str, answer: str) -> dict[str, bool]:
                 "modified": state_line("modified.txt", r"\bunstaged\b|\bnot staged\b"),
                 "untracked": state_line("new file.txt", r"\buntracked\b"),
                 "git_state_unchanged": actual == expected}
+    if task == "git_log":
+        return {"subjects": "fixture baseline" in text and "add database migration" in text,
+                "author": "tokenwise benchmark" in text, "file_count": bool(re.search(r"\b13\b", text)),
+                "migration": "database_migration.sql" in text and bool(re.search(r"\b(add|added|addition|insert|insertion|new|created)\w*\b|\+", text)),
+                "git_state_unchanged": not _git(root, "status", "--short").strip()}
+    if task == "git_diff":
+        return {"timeout": bool(re.search(r"\b5\b", text)) and bool(re.search(r"\b30\b", text)),
+                "versions": "1.2.3" in text and "1.2.4" in text,
+                "files": all(path in text for path in DIFF_PATHS),
+                "git_state_unchanged": _git(root, "status", "--short").splitlines() == [f" M {p}" for p in sorted(DIFF_PATHS)]}
     return {"component": "storage" in text, "endpoint": "storage.db:5432" in text,
             "error": "db_conn_timeout" in text, "root_cause": "timed out" in text or "connection timeout" in text,
             "git_state_unchanged": not _git(root, "status", "--short").strip()}
