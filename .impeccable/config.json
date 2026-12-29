@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-12-29T09:30:34.344Z",
+        "reason": "Assistant design decision: Arial matches the finalized SVG diagrams and provides consistent Vietnamese projector typography in the standalone offline deck."
+      }
+    ]
+  }
+}
