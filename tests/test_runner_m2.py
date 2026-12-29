@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import shutil
@@ -15,8 +16,8 @@ import pytest
 
 from tokenwise import runner
 from tokenwise.cli import install_project, main as cli_main
-from tokenwise.hook import encode_payload
-from tokenwise.storage import get_data_dir, list_runs, read_run_streams
+from tokenwise.hook import encode_payload, evaluate_hook_request
+from tokenwise.storage import get_data_dir, list_runs, read_run_streams, write_enabled_state
 
 
 class _BytesStream:
@@ -46,6 +47,174 @@ def _make_payload(category: str, argv: list[str], original_command: str) -> str:
             "original_command": original_command,
         }
     )
+
+
+def _run_hooked(project: Path, command: str, *, env=None):
+    event = json.dumps({
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "cwd": str(project), "tool_input": {"command": command},
+    })
+    response = evaluate_hook_request(event, project_root=project, env=env)
+    assert response is not None, command
+    rewritten = response["hookSpecificOutput"]["updatedInput"]["command"]
+    payload = re.search(r"--payload '([^']+)'", rewritten)
+    assert payload is not None
+    out, err = _BytesStream(), _BytesStream()
+    rc = runner.run_wrapped_command(
+        project_root=project, encoded_payload=payload.group(1), cwd=project,
+        stdout_stream=out, stderr_stream=err,
+    )
+    record = list_runs(get_data_dir(project))[0]
+    assert read_run_streams(get_data_dir(project), record.run_id, optimized=True) == (
+        out.getvalue(), err.getvalue(),
+    )
+    assert record.exit_code == rc
+    return rc, out.getvalue(), err.getvalue(), record
+
+
+def test_expanded_git_hook_runner_and_raw_recovery(tmp_path: Path) -> None:
+    git = shutil.which("git.exe")
+    if git is None:
+        pytest.skip("Git unavailable")
+    project = tmp_path / "expanded git"
+    project.mkdir()
+
+    def native(*args):
+        return subprocess.run([git, *args], cwd=project, capture_output=True, check=False)
+
+    assert native("init").returncode == 0
+    assert native("config", "user.name", "Test User").returncode == 0
+    assert native("config", "user.email", "test@example.com").returncode == 0
+    paths = [project / f"long_module_name_for_patch_recovery_{i:02d}.py" for i in range(12)]
+    paths.append(project / "package-lock.json")
+    for path in paths:
+        path.write_bytes(b"old value\n" * 30)
+    assert native("add", "--", *[p.name for p in paths]).returncode == 0
+    assert native("commit", "-m", "Initial files").returncode == 0
+    for path in paths:
+        path.write_bytes(("new value\u2028with trailing whitespace  \n" * 30).encode("utf-8"))
+    install_project(project)
+    write_enabled_state(get_data_dir(project), True)
+    env = {**os.environ, "PATH": str(Path(git).parent), "PATHEXT": ".EXE"}
+
+    for args, expected_status in [
+        (["log", "-1", "--stat"], "optimized"),
+        (["diff"], "optimized"),
+        (["diff", "--name-only"], "passthrough"),
+        (["log", "missing-ref-tokenwise"], "fallback_nonzero"),
+    ]:
+        raw = native(*args)
+        rc, out, err, record = _run_hooked(project, "git " + " ".join(args), env=env)
+        assert rc == raw.returncode
+        assert err == raw.stderr
+        assert read_run_streams(get_data_dir(project), record.run_id) == (raw.stdout, raw.stderr)
+        assert record.status == expected_status
+        if expected_status == "optimized":
+            assert record.saved_tokens > 0
+            assert b"TokenWise: raw output" in out
+        else:
+            assert out == raw.stdout
+        if args == ["diff"]:
+            assert out.count("+new value\u2028with trailing whitespace  \n".encode()) == 30 * len(paths)
+            assert b"package-lock.json" in out
+
+
+@pytest.mark.parametrize("category,command", [("cargo_test", "cargo test"), ("go_test", "go test -v ./...")])
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_expanded_test_tool_hook_runner_with_fixture_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, category: str, command: str, exit_code: int,
+) -> None:
+    # Exercise the real hook, validation, capture, filters and persistence with
+    # a deterministic child at the process boundary, even without Rust or Go.
+    project = tmp_path / "test tool fixture"
+    project.mkdir()
+    exe = project / (command.split()[0] + ".exe")
+    exe.touch()
+    install_project(project)
+    write_enabled_state(get_data_dir(project), True)
+    if category == "cargo_test":
+        raw = ("running 40 tests\n" + "".join(f"test module::test_{i} ... ok\n" for i in range(40))
+               + "test result: ok. 40 passed; 0 failed; 0 ignored\n").encode()
+    else:
+        raw = ("".join(f"=== RUN   Test{i}\n--- PASS: Test{i} (0.00s)\n" for i in range(40))
+               + "PASS\nok  example.com/tests 0.01s\n").encode()
+    diagnostic = b"warning: fixture diagnostic\n"
+    script = project / "fixture_child.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "with Path('executions.txt').open('a') as f: f.write('1\\n')\n"
+        f"sys.stdout.buffer.write({raw!r})\nsys.stderr.buffer.write({diagnostic!r})\n"
+        f"sys.exit({exit_code})\n", encoding="utf-8",
+    )
+    real_popen = subprocess.Popen
+
+    def fixture_popen(argv, **kwargs):
+        assert argv == [str(exe.resolve()), *command.split()[1:]]
+        assert kwargs["shell"] is False
+        return real_popen([sys.executable, str(script)], **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "Popen", fixture_popen)
+    rc, out, err, record = _run_hooked(
+        project, command, env={"PATH": str(project), "PATHEXT": ".EXE"},
+    )
+    assert rc == exit_code
+    assert err == diagnostic
+    assert (project / "executions.txt").read_text() == "1\n"
+    assert read_run_streams(get_data_dir(project), record.run_id) == (raw, diagnostic)
+    if exit_code == 0:
+        assert record.status == "optimized"
+        assert record.saved_tokens > 0
+        assert b"TokenWise: raw output" in out
+    else:
+        assert record.status == "fallback_nonzero"
+        assert out == raw
+
+
+@pytest.mark.parametrize("tool", ["cargo", "go"])
+def test_expanded_real_test_tool_when_installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    exe = shutil.which(tool + ".exe")
+    if not exe:
+        pytest.skip(f"{tool} unavailable")
+    project = tmp_path / tool
+    project.mkdir()
+    if tool == "cargo":
+        monkeypatch.setenv("CARGO_NET_OFFLINE", "true")
+        monkeypatch.setenv("CARGO_HOME", str(project / "cargo-home"))
+        monkeypatch.setenv("CARGO_TARGET_DIR", str(project / "target"))
+        (project / "Cargo.toml").write_text('[package]\nname = "tw_fixture"\nversion = "0.1.0"\nedition = "2021"\n')
+        (project / "src").mkdir()
+        source = project / "src" / "lib.rs"
+        source.write_text("\n".join(f"#[test] fn test_{i}() {{ assert_eq!(1, 1); }}" for i in range(40)))
+        failing_test = "\n#[test] fn failing() { assert_eq!(1, 2, \"fixture failure\"); }\n"
+        command = "cargo test"
+    else:
+        monkeypatch.setenv("GOTOOLCHAIN", "local")
+        monkeypatch.setenv("GOWORK", "off")
+        monkeypatch.setenv("GOPROXY", "off")
+        monkeypatch.setenv("GOSUMDB", "off")
+        monkeypatch.setenv("GOCACHE", str(project / "cache"))
+        monkeypatch.setenv("GOPATH", str(project / "gopath"))
+        (project / "go.mod").write_text("module example.com/twfixture\n\ngo 1.18\n")
+        source = project / "fixture_test.go"
+        source.write_text('package fixture\nimport "testing"\n' + "\n".join(
+            f"func TestCase{i}(t *testing.T) {{}}" for i in range(40)
+        ))
+        failing_test = '\nfunc TestFailing(t *testing.T) { t.Fatal("fixture failure") }\n'
+        command = "go test -v -count=1 ./..."
+    install_project(project)
+    write_enabled_state(get_data_dir(project), True)
+    env = {**os.environ, "PATH": str(Path(exe).parent), "PATHEXT": ".EXE"}
+    rc, out, err, record = _run_hooked(project, command, env=env)
+    assert rc == 0, (out, err)
+    assert record.status == "optimized"
+    assert record.saved_tokens > 0
+    with source.open("a") as f:
+        f.write(failing_test)
+    rc, out, err, record = _run_hooked(project, command, env=env)
+    assert rc != 0
+    assert record.status == "fallback_nonzero"
+    assert b"fixture failure" in out + err
+    assert read_run_streams(get_data_dir(project), record.run_id) == (out, err)
 
 
 def test_runner_optimizes_logs_and_cli_show_recovers_raw_and_optimized(

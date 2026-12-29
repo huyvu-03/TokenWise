@@ -198,7 +198,7 @@ def test_classify_pytest_git_and_configured_logs(tmp_path: Path) -> None:
     for unsupported in [
         "pytest -k foo",
         "pytest --maxfail=1",
-        "git diff",
+        "git diff --output=out.txt",
         "git status --porcelain",
         "git add .",
         "python -c \"print(1)\"",
@@ -300,7 +300,7 @@ def test_classify_and_validate_git_scoped_safe_directory_and_dir_flags(
         "git -c safe.directory=. -c safe.directory=. status",
         "git -C . -C . status",
         "git --git-dir .git status",
-        "git -c safe.directory=. diff",
+        "git -c safe.directory=. add .",
         "git status -c safe.directory=.",
         "git -c",
         "git -C",
@@ -308,6 +308,12 @@ def test_classify_and_validate_git_scoped_safe_directory_and_dir_flags(
 
     for cmd in rejected:
         assert classify_command(cmd, project_root=project, cwd=project, env=env) is None, cmd
+
+    # Git evaluates relative config paths after changing directory with -C.
+    assert classify_command(
+        "git -C .. -c safe.directory=.. status",
+        project_root=project, cwd=subdir, env=env,
+    ) is None
 
     # Decoded payload validator also rejects tampered git flags
     assert not validate_decoded_command(
@@ -322,3 +328,68 @@ def test_classify_and_validate_git_scoped_safe_directory_and_dir_flags(
     assert not validate_decoded_command(
         "git", [git_exe, "-c", "safe.directory=*", "status"], project_root=project
     )
+
+
+def test_classify_and_validate_git_log_diff_cargo_and_go_test(tmp_path: Path) -> None:
+    project = tmp_path / "polyglot"
+    project.mkdir()
+    bin_dir = _make_fake_bin(tmp_path, ["git.exe", "cargo.exe", "go.exe"])
+    env = {"PATH": str(bin_dir), "PATHEXT": ".EXE"}
+
+    accepted = [
+        ("git log -n 10 --stat", "git"),
+        ("git log -5 --no-merges HEAD", "git"),
+        ("git log --max-count=20 -- tokenwise/cli.py", "git"),
+        ("git -c safe.directory=. log -n 3", "git"),
+        ("git diff", "git"),
+        ("git diff --staged --stat", "git"),
+        ("git diff main..HEAD -- tokenwise/commands.py", "git"),
+        ("git -C . -c safe.directory=. diff --cached", "git"),
+        ("cargo test", "cargo_test"),
+        ("cargo test --workspace --lib -p my_crate", "cargo_test"),
+        ("cargo test --test integration_tests my_case", "cargo_test"),
+        ("go test ./...", "go_test"),
+        ("go test -v -count=1 -race -run TestAuth ./pkg/...", "go_test"),
+        ("go test -short -timeout=30s ./cmd/app", "go_test"),
+    ]
+
+    for cmd, expected_cat in accepted:
+        match = classify_command(cmd, project_root=project, cwd=project, env=env)
+        assert match is not None, cmd
+        assert match.category == expected_cat
+        assert validate_decoded_command(
+            expected_cat, match.argv, project_root=project, cwd=project
+        )
+
+    rejected = [
+        "git log --format=%H",
+        "git log -p",
+        "git log -n 0",
+        "git log -n abc",
+        "git log -n ²",
+        "git log --max-count=１２",
+        "git diff --output=dump.patch",
+        "git diff --ext-diff",
+        "git commit -m hi",
+        "cargo build",
+        "cargo test -- --nocapture",
+        "cargo test --release --unknown",
+        "go build ./...",
+        "go test -exec evil ./...",
+        "go test -count=0 ./...",
+        "go test -count=² ./...",
+    ]
+
+    for cmd in rejected:
+        assert classify_command(cmd, project_root=project, cwd=project, env=env) is None, cmd
+
+    for category, name, args in [
+        ("git", "git.exe", ["diff", "--output=out.txt"]),
+        ("git", "git.exe", ["log", "-n", "²"]),
+        ("cargo_test", "cargo.exe", ["test", "--", "--nocapture"]),
+        ("go_test", "go.exe", ["test", "-exec", "evil"]),
+        ("go_test", "go.exe", ["test", "-count=²"]),
+    ]:
+        assert not validate_decoded_command(
+            category, [str((bin_dir / name).resolve()), *args], project_root=project
+        )

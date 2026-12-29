@@ -15,9 +15,22 @@ _ALWAYS_FORBIDDEN_CHARS = frozenset("\r\n\x00|&;><`$(){}*?[]~#‘’“”")
 _UNQUOTED_FORBIDDEN_CHARS = frozenset("@,%")
 
 _PYTEST_ALLOWED_FLAGS = frozenset({"-v", "-q"})
+_GIT_LOG_FLAGS = frozenset(
+    {"--stat", "--oneline", "--name-status", "--name-only", "--no-merges", "--first-parent"}
+)
+_GIT_DIFF_FLAGS = frozenset(
+    {"--staged", "--cached", "--stat", "--name-status", "--name-only"}
+)
+_CARGO_TEST_BOOL_FLAGS = frozenset(
+    {"--workspace", "--all-targets", "--lib", "--bins", "--tests", "--doc", "--no-fail-fast", "-q", "--quiet"}
+)
+_CARGO_TEST_VALUE_FLAGS = frozenset({"-p", "--package", "--test", "--bin"})
+_GO_TEST_BOOL_FLAGS = frozenset({"-v", "-race", "-short"})
 _PYTHON_NAMES = frozenset({"python", "python.exe"})
 _PYTEST_NAMES = frozenset({"pytest", "pytest.exe"})
 _GIT_NAMES = frozenset({"git", "git.exe"})
+_CARGO_NAMES = frozenset({"cargo", "cargo.exe"})
+_GO_NAMES = frozenset({"go", "go.exe"})
 
 
 @dataclass(frozen=True)
@@ -255,6 +268,77 @@ def _resolve_within_project(
     return candidate_resolved
 
 
+def _is_positive_int_str(token: str) -> bool:
+    return token.isascii() and token.isdigit() and bool(token.lstrip("0"))
+
+
+def _is_safe_positional_arg(token: str) -> bool:
+    return bool(token) and token.strip() == token and not token.startswith("-")
+
+
+def _validate_git_log_args(args: Sequence[str]) -> bool:
+    idx = 0
+    after_dashdash = False
+    while idx < len(args):
+        token = args[idx]
+        if after_dashdash:
+            if not _is_safe_positional_arg(token):
+                return False
+            idx += 1
+            continue
+        if token == "--":
+            after_dashdash = True
+            idx += 1
+            continue
+        if token in _GIT_LOG_FLAGS:
+            idx += 1
+            continue
+        if token == "-n":
+            if idx + 1 >= len(args) or not _is_positive_int_str(args[idx + 1]):
+                return False
+            idx += 2
+            continue
+        if token.startswith("--max-count="):
+            if not _is_positive_int_str(token.partition("=")[2]):
+                return False
+            idx += 1
+            continue
+        if token.startswith("-") and len(token) >= 2 and _is_positive_int_str(token[1:]):
+            idx += 1
+            continue
+        if token.startswith("-"):
+            return False
+        if not _is_safe_positional_arg(token):
+            return False
+        idx += 1
+    return True
+
+
+def _validate_git_diff_args(args: Sequence[str]) -> bool:
+    idx = 0
+    after_dashdash = False
+    while idx < len(args):
+        token = args[idx]
+        if after_dashdash:
+            if not _is_safe_positional_arg(token):
+                return False
+            idx += 1
+            continue
+        if token == "--":
+            after_dashdash = True
+            idx += 1
+            continue
+        if token in _GIT_DIFF_FLAGS:
+            idx += 1
+            continue
+        if token.startswith("-"):
+            return False
+        if not _is_safe_positional_arg(token):
+            return False
+        idx += 1
+    return True
+
+
 def _validate_git_args(
     args: Sequence[str],
     *,
@@ -262,37 +346,118 @@ def _validate_git_args(
     cwd: Path,
 ) -> bool:
     idx = 0
-    seen_c = False
+    safe_directory: str | None = None
     seen_big_c = False
+    git_cwd = cwd
 
     while idx < len(args):
         token = args[idx]
         if token == "-c":
-            if seen_c or idx + 1 >= len(args):
+            if safe_directory is not None or idx + 1 >= len(args):
                 return False
             key, sep, value = args[idx + 1].partition("=")
             if not sep or key.lower() != "safe.directory":
                 return False
-            if _resolve_within_project(value, project_root=project_root, cwd=cwd) is None:
-                return False
-            seen_c = True
+            safe_directory = value
             idx += 2
         elif token == "-C":
             if seen_big_c or idx + 1 >= len(args):
                 return False
-            if _resolve_within_project(args[idx + 1], project_root=project_root, cwd=cwd) is None:
+            resolved_cwd = _resolve_within_project(args[idx + 1], project_root=project_root, cwd=cwd)
+            if resolved_cwd is None:
                 return False
+            git_cwd = resolved_cwd
             seen_big_c = True
             idx += 2
         else:
             break
 
+    if safe_directory is not None and _resolve_within_project(
+        safe_directory, project_root=project_root, cwd=git_cwd
+    ) is None:
+        return False
+
     remaining = args[idx:]
-    if len(remaining) == 1 and remaining[0] == "status":
-        return True
-    if len(remaining) == 2 and remaining[0] == "status" and remaining[1] == "--short":
-        return True
+    if not remaining:
+        return False
+    subcmd = remaining[0]
+    sub_args = remaining[1:]
+    if subcmd == "status":
+        return len(sub_args) == 0 or (len(sub_args) == 1 and sub_args[0] == "--short")
+    if subcmd == "log":
+        return _validate_git_log_args(sub_args)
+    if subcmd == "diff":
+        return _validate_git_diff_args(sub_args)
     return False
+
+
+def _validate_cargo_test_args(args: Sequence[str]) -> bool:
+    if not args or args[0] != "test":
+        return False
+    idx = 1
+    while idx < len(args):
+        token = args[idx]
+        if token in _CARGO_TEST_BOOL_FLAGS:
+            idx += 1
+            continue
+        if token in _CARGO_TEST_VALUE_FLAGS:
+            if idx + 1 >= len(args) or not _is_safe_positional_arg(args[idx + 1]):
+                return False
+            idx += 2
+            continue
+        if token.startswith("-"):
+            return False
+        if not _is_safe_positional_arg(token):
+            return False
+        idx += 1
+    return True
+
+
+def _validate_go_test_args(args: Sequence[str]) -> bool:
+    if not args or args[0] != "test":
+        return False
+    idx = 1
+    while idx < len(args):
+        token = args[idx]
+        if token in _GO_TEST_BOOL_FLAGS:
+            idx += 1
+            continue
+        if token == "-count":
+            if idx + 1 >= len(args) or not _is_positive_int_str(args[idx + 1]):
+                return False
+            idx += 2
+            continue
+        if token.startswith("-count="):
+            if not _is_positive_int_str(token.partition("=")[2]):
+                return False
+            idx += 1
+            continue
+        if token == "-timeout":
+            if idx + 1 >= len(args) or not _is_safe_positional_arg(args[idx + 1]):
+                return False
+            idx += 2
+            continue
+        if token.startswith("-timeout="):
+            if not _is_safe_positional_arg(token.partition("=")[2]):
+                return False
+            idx += 1
+            continue
+        if token == "-run":
+            if idx + 1 >= len(args) or not _is_safe_positional_arg(args[idx + 1]):
+                return False
+            idx += 2
+            continue
+        if token.startswith("-run="):
+            if not _is_safe_positional_arg(token.partition("=")[2]):
+                return False
+            idx += 1
+            continue
+        if token.startswith("-"):
+            return False
+        if not _is_safe_positional_arg(token):
+            return False
+        idx += 1
+    return True
 
 
 def _matches_configured_log_script(
@@ -394,7 +559,7 @@ def classify_command(
             )
         return None
 
-    # 3. `git [-C <path>] [-c safe.directory=<path>] status [--short]`
+    # 3. Read-only Git commands (`status`, `log`, `diff`) with optional project-scoped `-C` / `-c safe.directory`
     if head_name in _GIT_NAMES:
         exe = resolve_native_executable(
             head, allowed_names=_GIT_NAMES, cwd=effective_cwd, env=env
@@ -402,6 +567,32 @@ def classify_command(
         if exe and _validate_git_args(rest, project_root=project_root, cwd=effective_cwd):
             return CommandMatch(
                 category="git",
+                argv=(exe, *rest),
+                original_command=command.strip(),
+            )
+        return None
+
+    # 4. `cargo test ...`
+    if head_name in _CARGO_NAMES:
+        exe = resolve_native_executable(
+            head, allowed_names=_CARGO_NAMES, cwd=effective_cwd, env=env
+        )
+        if exe and _validate_cargo_test_args(rest):
+            return CommandMatch(
+                category="cargo_test",
+                argv=(exe, *rest),
+                original_command=command.strip(),
+            )
+        return None
+
+    # 5. `go test ...`
+    if head_name in _GO_NAMES:
+        exe = resolve_native_executable(
+            head, allowed_names=_GO_NAMES, cwd=effective_cwd, env=env
+        )
+        if exe and _validate_go_test_args(rest):
+            return CommandMatch(
+                category="go_test",
                 argv=(exe, *rest),
                 original_command=command.strip(),
             )
@@ -458,5 +649,11 @@ def validate_decoded_command(
                 log_scripts=log_scripts,
             )
         )
+
+    if category == "cargo_test":
+        return exe_name in _CARGO_NAMES and _validate_cargo_test_args(rest)
+
+    if category == "go_test":
+        return exe_name in _GO_NAMES and _validate_go_test_args(rest)
 
     return False

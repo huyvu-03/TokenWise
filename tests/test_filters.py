@@ -186,3 +186,160 @@ def test_logs_filter_passthrough_when_no_repeats() -> None:
     assert res.reason == "no_collapsible_repeats"
 
     assert apply_filter("unknown_cat", "hello").applied is False
+
+
+def test_git_log_filter_compacts_headers_indents_and_stat_bars() -> None:
+    sample = (
+        "commit 1234567890abcdef1234567890abcdef12345678 (HEAD -> main)\n"
+        "Author: Alice <alice@example.com>\n"
+        "Date:   Mon Dec 28 12:00:00 2026 +0000\n"
+        "\n"
+        "    Add scoped git support\n"
+        "\n"
+        "    Preserves full hashes and messages.\n"
+        "\n"
+        " tokenwise/commands.py | 42 ++++++++++++++++++++++++++++++++++++++++++\n"
+        " 1 file changed, 42 insertions(+)\n"
+    )
+    res = apply_filter("git", sample, ("git.exe", "log", "-n", "1", "--stat"))
+    assert res.applied and res.text is not None
+    assert "commit 1234567890abcdef1234567890abcdef12345678 (HEAD -> main) | Alice <alice@example.com> | Mon Dec 28 12:00:00 2026 +0000" in res.text
+    assert "Add scoped git support" in res.text
+    assert "tokenwise/commands.py | 42 (+)" in res.text
+    assert "+++++" not in res.text
+    assert "1 file changed, 42 insertions(+)" in res.text
+    assert len(res.text) < len(sample)
+
+    oneline = "1234567 Add scoped git support\n"
+    res_oneline = apply_filter("git", oneline, ("git.exe", "log", "--oneline"))
+    assert res_oneline.applied is False
+    assert res_oneline.reason == "already_compact"
+
+    custom = "commit 1234567890abcdef1234567890abcdef12345678\ncustom format\n"
+    assert apply_filter("git", custom, ("git.exe", "log")).applied is False
+
+
+def test_git_diff_filter_strips_redundant_labels_and_preserves_lockfiles() -> None:
+    sample = (
+        "diff --git a/app.py b/app.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1,3 +1,3 @@\n"
+        " def greet():\n"
+        "-    return 'old'\n"
+        "+    return 'new'\n"
+        "diff --git a/package-lock.json b/package-lock.json\n"
+        "index 3333333..4444444 100644\n"
+        "--- a/package-lock.json\n"
+        "+++ b/package-lock.json\n"
+        "@@ -1,6 +1,6 @@\n"
+        "-  \"a\": 1,\n"
+        "-  \"b\": 2,\n"
+        "-  \"c\": 3,\n"
+        "+  \"a\": 10,\n"
+        "+  \"b\": 20,\n"
+        "+  \"c\": 30,\n"
+    )
+    res = apply_filter("git", sample, ("git.exe", "diff"))
+    assert res.applied and res.text is not None
+    assert "diff --git a/app.py b/app.py" in res.text
+    assert "@@ -1,3 +1,3 @@" in res.text
+    assert "+    return 'new'" in res.text
+    assert "index 1111111..2222222" in res.text
+    assert "--- a/app.py" not in res.text
+    assert '-  "a": 1,\n-  "b": 2,\n-  "c": 3,\n+  "a": 10,\n+  "b": 20,\n+  "c": 30,' in res.text
+
+    stat_sample = (
+        " added.py | 30 ++++++++++++++++++++++++++++++\n"
+        " deleted.py | 30 ------------------------------\n"
+        " mixed.py | 30 +++++++++++++++++++-----------\n"
+        " 3 files changed, 49 insertions(+), 41 deletions(-)\n"
+    )
+    res_stat = apply_filter("git", stat_sample, ("git.exe", "diff", "--stat"))
+    assert res_stat.applied and res_stat.text is not None
+    assert "added.py | 30 (+)" in res_stat.text
+    assert "deleted.py | 30 (-)" in res_stat.text
+    assert "mixed.py | 30 +++++++++++++++++++-----------" in res_stat.text
+
+    res_names = apply_filter("git", "M\tapp.py\n", ("git.exe", "diff", "--name-status"))
+    assert res_names.applied is False
+    assert res_names.reason == "already_compact"
+
+
+def test_cargo_test_filter_removes_passing_chatter_and_guards_failures() -> None:
+    sample = (
+        "running 3 tests\n"
+        "test alpha::test_one ... ok\n"
+        "test alpha::test_two ... ok\n"
+        "test alpha::test_slow ... ignored\n"
+        "\n"
+        "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+    )
+    res = apply_filter("cargo_test", sample, ("cargo.exe", "test"))
+    assert res.applied and res.text is not None
+    assert "test_one ... ok" not in res.text
+    assert "test alpha::test_slow ... ignored" in res.text
+    assert "test result: ok. 2 passed" in res.text
+
+    failed = (
+        "running 1 test\n"
+        "test alpha::test_bad ... FAILED\n"
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored\n"
+    )
+    res_fail = apply_filter("cargo_test", failed, ("cargo.exe", "test"))
+    assert res_fail.applied is False
+    assert res_fail.reason == "cargo_test_contains_failures"
+
+
+def test_go_test_filter_removes_verbose_passing_and_guards_failures() -> None:
+    sample = (
+        "=== RUN   TestAlpha\n"
+        "--- PASS: TestAlpha (0.00s)\n"
+        "=== RUN   TestBeta\n"
+        "--- PASS: TestBeta (0.01s)\n"
+        "=== RUN   TestSkipped\n"
+        "--- SKIP: TestSkipped (0.00s)\n"
+        "PASS\n"
+        "ok  \texample.com/pkg\t0.025s\n"
+    )
+    res = apply_filter("go_test", sample, ("go.exe", "test", "-v", "./..."))
+    assert res.applied and res.text is not None
+    assert "=== RUN   TestAlpha" not in res.text
+    assert "=== RUN   TestBeta" not in res.text
+    assert "=== RUN   TestSkipped" in res.text
+    assert "--- PASS:" not in res.text
+    assert "--- SKIP: TestSkipped" in res.text
+    assert "ok  \texample.com/pkg\t0.025s" in res.text
+
+    failed = (
+        "=== RUN   TestBroken\n"
+        "--- FAIL: TestBroken (0.00s)\n"
+        "FAIL\texample.com/pkg\t0.012s\n"
+    )
+    res_fail = apply_filter("go_test", failed, ("go.exe", "test", "-v", "./..."))
+    assert res_fail.applied is False
+    assert res_fail.reason == "go_test_contains_failures"
+
+
+def test_git_diff_preserves_unicode_crlf_and_trailing_hunk_whitespace() -> None:
+    hunk = '@@ -1 +1 @@\n-old\r\n+value = "a\u2028b\u0085c"  \r\n'
+    header = "diff --git a/app.py b/app.py\nindex 1111111..2222222 100644\n"
+    sample = header + "--- a/app.py\n+++ b/app.py\n" + hunk
+    res = apply_filter("git", sample, ("git.exe", "diff"))
+    assert res.text == header + hunk
+
+
+def test_go_filter_preserves_interleaved_diagnostics_and_nested_failure() -> None:
+    diagnostic = (
+        "=== RUN   TestParent\n=== RUN   TestParent/child\n"
+        "=== PAUSE TestParent/child\n=== CONT  TestParent/child\n"
+        "    test.go:9: warning\u2028detail\n"
+        "--- PASS: TestParent (0.00s)\n    --- PASS: TestParent/child (0.00s)\n"
+    )
+    silent = "=== RUN   TestQuiet\n--- PASS: TestQuiet (0.00s)\n"
+    summary = "PASS\nok  example.com/pkg 0.01s\n"
+    res = apply_filter("go_test", diagnostic + silent + summary)
+    assert res.text == diagnostic + summary
+    failed = silent + "    --- FAIL: TestParent/child (0.00s)\n" + summary
+    assert apply_filter("go_test", failed).applied is False

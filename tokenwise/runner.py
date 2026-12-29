@@ -348,14 +348,15 @@ def run_wrapped_command(
                 if filter_res is not None:
                     if not filter_res.applied or filter_res.text is None:
                         reason = filter_res.reason or "not_applied"
-                        if reason.startswith(("unrecognized", "pytest_")):
+                        if reason.startswith(("unrecognized", "pytest_", "cargo_test_", "go_test_")):
                             status = "fallback_uncertain"
                         else:
                             status = "passthrough"
                         fallback_reason = reason
                     else:
                         hint = _build_recovery_hint(data_dir, run_id, effective_cwd)
-                        candidate_text = f"{filter_res.text.rstrip()}\n{hint}\n"
+                        separator = "" if filter_res.text.endswith("\n") else "\n"
+                        candidate_text = f"{filter_res.text}{separator}{hint}\n"
                         candidate_bytes = candidate_text.encode("utf-8")
                         opt_ms = (time.perf_counter_ns() - opt_start_ns) / 1_000_000.0
                         try:
