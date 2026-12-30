@@ -44,8 +44,8 @@ h2{font-size:46px;letter-spacing:-1.5px;line-height:1.15}
 .bar-value{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .agent-results{margin-top:28px;border-top:1px solid var(--border)}
 .agent-pair{display:grid;grid-template-columns:235px minmax(0,1fr) 185px;gap:22px;align-items:center;padding:19px 0;border-bottom:1px solid var(--border)}
-.pair-title{font-size:23px;font-weight:700;line-height:1.25}
-.pair-title small{display:block;margin-top:6px;font-size:18px;color:var(--muted);font-weight:400}
+.pair-title{font-size:23px;font-weight:700;line-height:1.35}
+.pair-title small{display:block;margin-top:6px;font-size:18px;line-height:1.5;color:var(--muted);font-weight:400}
 .pair-bars{display:grid;gap:9px}
 .usage-bar{display:grid;grid-template-columns:115px 1fr 100px;gap:10px;align-items:center;font-size:18px}
 .usage-bar .bar-track{height:18px;background:transparent}
@@ -63,13 +63,17 @@ h2{font-size:46px;letter-spacing:-1.5px;line-height:1.15}
 .source{font-size:16px;color:var(--muted);margin-top:12px}
 .demo{display:grid;grid-template-columns:0.8fr 1.2fr;align-items:center;gap:70px;height:100%}
 .demo h2{font-size:82px;letter-spacing:-4px;line-height:1}
-.demo .time{font-size:24px;color:var(--muted);margin-top:20px}
 .steps{list-style:none;margin:0;padding:0}
 .steps li{display:grid;grid-template-columns:48px 1fr;gap:16px;padding:22px 0;border-bottom:1px solid var(--border);align-items:center;font-size:27px;line-height:1.25}
 .steps li:last-child{border:0}
 .steps b{font-size:24px;color:var(--teal);font-variant-numeric:tabular-nums}
 .steps small{display:block;font-size:19px;color:var(--muted);margin-top:6px}
 .closing .headline{font-size:42px;line-height:1.2;max-width:1050px;margin-top:34px;font-weight:600}
+.ending-content{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:20px}
+.ending-content h2{font-size:88px;letter-spacing:-3px;color:var(--teal)}
+.ending-wordmark{font-size:26px;font-weight:700;letter-spacing:-0.8px}
+.ending-wordmark span{color:var(--teal)}
+.ending-thanks{font-size:26px;line-height:1.5;color:var(--muted)}
 .close-grid{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:42px;border-top:1px solid var(--border);padding-top:24px}
 .close-grid h3{font-size:24px;color:var(--teal);margin-bottom:16px}
 .close-grid ul{margin:0;padding-left:26px;font-size:25px;line-height:1.5}
@@ -153,15 +157,15 @@ dialog button{margin-top:24px;padding:8px 16px;font:inherit;background:#141414;c
         <div class="usage-bar native"><span>Native</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:46.285%"></div></div><span class="bar-value">249,041</span></div>
         <div class="usage-bar"><span>TokenWise</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:41.794%"></div></div><span class="bar-value">224,877</span></div>
       </div>
-      <strong class="pair-gain">9.70%<small>giảm input</small></strong>
+      <strong class="pair-gain">9.70%<small>giảm model input</small></strong>
     </div>
     <div class="agent-pair">
-      <p class="pair-title">Real-world R2<small>1 cặp đã hoàn thành</small></p>
+      <p class="pair-title">Real-world R2<small>Cải thiện khả năng xem output khi file lưu trữ bị thiếu.<br>1 cặp đã hoàn thành</small></p>
       <div class="pair-bars">
         <div class="usage-bar native"><span>Native</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:100%"></div></div><span class="bar-value">538,055</span></div>
         <div class="usage-bar"><span>TokenWise</span><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="--value:82.693%"></div></div><span class="bar-value">444,936</span></div>
       </div>
-      <strong class="pair-gain">17.31%<small>giảm input</small></strong>
+      <strong class="pair-gain">17.31%<small>giảm model input</small></strong>
     </div>
   </div>
   <div class="evidence agent-evidence">
@@ -172,14 +176,14 @@ dialog button{margin-top:24px;padding:8px 16px;font:inherit;background:#141414;c
   <p class="caveat agent-caveat">Mẫu nhỏ, phạm vi lệnh giới hạn. Mức giảm actual input còn phụ thuộc vào cách model thực hiện tác vụ.</p>
   <p class="source">Nguồn · docs/evaluation.md · 29/12/2026</p>
 </section>
-<section class="slide" aria-label="Live demo" data-notes="85 giây · Chuẩn bị sẵn fixture smoke theo README, tin cậy hook trong Codex và mở dashboard localhost. Tắt optimization, chạy python scripts/demo_logs.py trong Codex, rồi bật và chạy lại cùng lệnh. Chuyển sang dashboard, chỉ ra estimated metrics và command history. Mở record mới, so sánh raw/emitted stdout rồi chỉ lệnh tokenwise show với run ID. Nếu thời gian hạn chế, ưu tiên record đã capture từ M5 để minh họa recovery.">
+<section class="slide" aria-label="Live demo" data-notes="85 giây · Mở Codex tại thư mục TokenWise với hook đã được tin cậy, Python virtual environment đã kích hoạt và dashboard localhost trỏ cùng project. Bật optimization rồi yêu cầu Codex chạy python -m pytest -v. Quan sát kết quả test và output được rút gọn. Mở command history trong dashboard, chọn record pytest mới nhất, so sánh raw và optimized stdout cùng số token ước tính rồi chỉ hướng dẫn recovery. Nếu thời gian hạn chế, dùng record pytest đã capture để minh họa.">
   <div class="demo">
-    <div><p class="kicker">Demo trực tiếp</p><h2>Live<br><span class="accent">Demo</span></h2><p class="time">≈ 1 phút 25 giây</p></div>
+    <div><p class="kicker">Demo trực tiếp</p><h2>Live<br><span class="accent">Demo</span></h2></div>
     <ol class="steps">
-      <li><b>01</b><div>Bật/tắt optimization</div></li>
-      <li><b>02</b><div>Chạy lệnh trong Codex<small><code>python scripts/demo_logs.py</code></small></div></li>
-      <li><b>03</b><div>Dashboard metrics &amp; history</div></li>
-      <li><b>04</b><div>So sánh raw / optimized<small>Khôi phục output gốc với <code>tokenwise show</code></small></div></li>
+      <li><b>01</b><div>Bật TokenWise</div></li>
+      <li><b>02</b><div>Chạy pytest trong Codex<small><code>python -m pytest -v</code></small></div></li>
+      <li><b>03</b><div>Mở kết quả pytest trên dashboard</div></li>
+      <li><b>04</b><div>So sánh raw / optimized</div></li>
     </ol>
   </div>
 </section>
@@ -192,9 +196,16 @@ dialog button{margin-top:24px;padding:8px 16px;font:inherit;background:#141414;c
   </div>
   <p class="caveat">Phạm vi hiện tại · Windows PowerShell, các lệnh và mẫu output đã định nghĩa.</p>
 </section>
+<section class="slide" aria-label="Q&amp;A" data-notes="5 giây · Chuyển sang phần hỏi đáp.">
+  <div class="ending-content">
+    <p class="ending-wordmark">Token<span>Wise</span></p>
+    <h2>Q&amp;A</h2>
+    <p class="ending-thanks">Cảm ơn mọi người đã lắng nghe.</p>
+  </div>
+</section>
 <nav id="nav" aria-label="Điều khiển trình chiếu">
   <button id="prev" aria-label="Slide trước" title="Slide trước (←)">←</button>
-  <span id="counter" aria-live="polite">01 / 07</span>
+  <span id="counter" aria-live="polite">01 / 08</span>
   <button id="next" aria-label="Slide sau" title="Slide sau (→)">→</button>
   <button id="notes" aria-label="Ghi chú thuyết trình" title="Ghi chú (N)">N</button>
   <button id="fullscreen" aria-label="Toàn màn hình" title="Toàn màn hình (F)">⛶</button>
