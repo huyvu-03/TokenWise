@@ -74,10 +74,10 @@ h2{font-size:46px;letter-spacing:-1.5px;line-height:1.15}
 .ending-wordmark{font-size:26px;font-weight:700;letter-spacing:-0.8px}
 .ending-wordmark span{color:var(--teal)}
 .ending-thanks{font-size:26px;line-height:1.5;color:var(--muted)}
-.close-grid{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:42px;border-top:1px solid var(--border);padding-top:24px}
+.close-grid{display:grid;grid-template-columns:0.9fr 1.1fr;gap:48px;margin-top:32px;border-top:1px solid var(--border);padding-top:24px}
 .close-grid h3{font-size:24px;color:var(--teal);margin-bottom:16px}
-.close-grid ul{margin:0;padding-left:26px;font-size:25px;line-height:1.5}
-.close-grid li{padding:5px 0}
+.close-grid ul{margin:0;padding-left:26px;font-size:23px;line-height:1.4}
+.close-grid li{padding:4px 0}
 .close-grid li::marker{color:var(--teal)}
 #nav{position:absolute;z-index:10;right:36px;bottom:5px;display:flex;gap:10px;align-items:center;color:var(--muted);font-size:15px}
 #nav button{background:#000;color:var(--muted);border:1px solid transparent;border-radius:4px;font:inherit;min-width:30px;height:29px;cursor:pointer}
@@ -187,12 +187,12 @@ dialog button{margin-top:24px;padding:8px 16px;font:inherit;background:#141414;c
     </ol>
   </div>
 </section>
-<section class="slide closing" aria-label="Kết luận và hướng phát triển" data-notes="25 giây · MVP đã có hook, wrapper, toggle, local telemetry và raw recovery. Kết quả quan sát cho thấy tiềm năng giảm context trong các workload đã đo. Giới hạn là các mẫu output và lệnh đã định nghĩa. Hướng tiếp theo là mở rộng command coverage, cross-platform và đánh giá real-world trên nhiều dự án, nhiều cặp chạy.">
+<section class="slide closing" aria-label="Kết luận và hướng phát triển" data-notes="25 giây · MVP đã có hook, wrapper, toggle, local telemetry và raw recovery. Hướng phát triển gồm Discover để phân tích lịch sử lệnh và tìm cơ hội tối ưu, mở rộng command coverage, cải thiện bộ lọc, giảm overhead với output ngắn, hỗ trợ cross-platform và đánh giá thêm các tác vụ thực tế.">
   <h2>Kết luận và hướng phát triển</h2>
   <p class="headline">MVP tối ưu context đã hoạt động và cho thấy <span class="accent">mức giảm token trong các phép đo.</span></p>
   <div class="close-grid">
     <div><h3>Đã đạt được</h3><ul><li>Hook, wrapper và live toggle</li><li>Raw recovery và local telemetry</li><li>Giảm tool output và actual model input trong các phép đo</li></ul></div>
-    <div><h3>Hướng phát triển</h3><ul><li>Mở rộng allowlist và bộ lọc deterministic</li><li>Hỗ trợ cross-platform</li><li>Đánh giá real-world trên mẫu lớn hơn</li></ul></div>
+    <div><h3>Hướng phát triển</h3><ul><li>Discover: Phân tích lịch sử lệnh để xác định cơ hội tối ưu.</li><li>Mở rộng command coverage và cải thiện bộ lọc.</li><li>Giảm overhead đối với các lệnh có output ngắn.</li><li>Hỗ trợ cross-platform.</li><li>Mở rộng đánh giá trên các tác vụ thực tế.</li></ul></div>
   </div>
   <p class="caveat">Phạm vi hiện tại · Windows PowerShell, các lệnh và mẫu output đã định nghĩa.</p>
 </section>
